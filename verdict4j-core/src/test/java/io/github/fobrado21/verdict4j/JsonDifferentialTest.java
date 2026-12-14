@@ -51,7 +51,7 @@ class JsonDifferentialTest {
     }
 
     @Test
-    void acceptsAndRejectsBrokenDocumentsTheSameWay() {
+    void acceptsAndRejectsBrokenDocumentsTheSameWay() throws IOException {
         Random random = new Random(2);
         int rejected = 0;
         int knownDifferences = 0;
@@ -72,8 +72,12 @@ class JsonDifferentialTest {
             boolean jacksonAccepts = jacksonProblem == null;
             boolean oursAccepts;
             try {
-                Json.parse(mutated);
+                JsonValue ours = Json.parse(mutated);
                 oursAccepts = true;
+                // A mutation can leave the document valid; then the values must match too.
+                if (jacksonAccepts) {
+                    assertEquals(jackson(mutated).toString(), ours.toString(), mutated);
+                }
             } catch (JsonException e) {
                 oursAccepts = false;
             } catch (RuntimeException | Error unexpected) {

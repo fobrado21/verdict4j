@@ -77,7 +77,7 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 | Build tool | Maven 3.10.3, pinned by the Maven wrapper (`mvnw`, with a checksum) | The usual tool with Spring. Users need no install. |
 | CI | GitHub Actions, `./mvnw verify` on JDK 17 and 25 | 17 proves the code runs on the oldest Java we support; 25 is the release build. |
 | Dependencies | **`verdict4j-core` has zero runtime dependencies.** An enforcer rule (`bannedDependencies` in core's POM) fails the build if one appears. | A test library must not change the user's production classpath. With `jackson-core` as a dependency it did: in a plain Maven project, even from test scope, it replaced an SDK's `jackson-core` 2.19.4 with 2.23.1 (measured). |
-| JSON | Our own strict parser (`Json`, package-private in core). `jackson-core` is a test-only dependency, used to cross-check it. | Our need is small and the grammar never changes. Big libraries hide their parsers: JUnit Params, ArchUnit, Testcontainers and the AWS SDK each relocate one (checked in their jars). None exposes it. Relocating Jackson would have cost a shade setup for a multi-release jar, a shipped jar the reactor tests don't run, and a release for every Jackson security fix. Rejected as well: a plain `jackson-core` dependency (the classpath problem above), Jackson 3 and Gson. |
+| JSON | Our own strict parser (`Json`, package-private in core). `jackson-core` is a test-only dependency, used to cross-check it. | Our need is small and the grammar never changes. Big libraries keep third-party code off the user's classpath by relocating it inside their own jar (checked in the jars): JUnit Params (a CSV reader), ArchUnit (Guava, ASM), Testcontainers (Jackson, Guava, BouncyCastle) and the AWS SDK (jackson-core). We reach the same goal by writing one small parser instead. The cost: its bugs and security fixes are ours. Relocating Jackson would have cost a shade setup for a multi-release jar, a shipped jar the reactor tests don't run, and a release for every Jackson security fix. Rejected as well: a plain `jackson-core` dependency (the classpath problem above), Jackson 3 and Gson. |
 | License | Apache-2.0 | Common for Java libraries, and it includes a patent grant. |
 | Java package | `io.github.fobrado21.verdict4j` (also the `Automatic-Module-Name` of the core jar) | Matches the groupId. Every other module adds a suffix, e.g. `.fake` or `.openai`. Two jars must never share a package, because that breaks on the module path. |
 | Modules | `verdict4j-bom`, `verdict4j-core`, and `verdict4j-fake` (a published fake model that depends on core) | The fake lets someone try verdict4j without an API key. |
@@ -110,6 +110,7 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
     - All of JSONTestSuite, copied unchanged into `src/test/resources/jsontestsuite` (MIT, pinned commit; `.gitattributes` keeps its bytes exact). Every must-accept file is accepted, except the two with repeated keys, which we reject on purpose. Every must-reject file is rejected. The 35 files left up to the parser are pinned in `JsonConformanceTest`.
     - A comparison against strict `jackson-core` (`JsonDifferentialTest`): 3,000 random valid documents give identical values, number text and key order. 20,000 randomly broken ones get the same accept/reject decision.
     - The one known difference: Jackson refuses a broken surrogate escape inside a key, but not inside a value, and we treat both alike. It happened once in 20,000.
+  - **Before writing the "valid JSON" check:** `Json` refuses repeated keys everywhere. That is right for case files. But RFC 8259 and default Jackson (likely what the user's production code runs) accept repeated keys. So make repeated keys a choice per use, and pin the check's behaviour with a test first.
 - **Case files** are JSON Lines, read by `CaseFile.read(InputStream, source)`. Finding files on disk or on the classpath belongs to the JUnit extension.
   - Format: one object per line, UTF-8 (a leading BOM and CRLF are fine), blank lines skipped.
   - Keys, in any order:
@@ -181,6 +182,11 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 | 4. Smart runs | Estimate how many cases settle an unclear result; stop early when the result is confident; a budget cap. |
 | 5. Reach | More providers; adapters for Spring AI and LangChain4j; a Gradle plugin. |
 | 6. History | Quality, cost and latency over time, on a static HTML dashboard. |
+
+**Before the first release:**
+- Add a build check that `verdict4j-bom` has the project's version and lists every published module. It has no parent and the reactor never uses it, so nothing catches drift today.
+- The BOM inherits no signing or publishing configuration from the parent, so give it its own.
+- Sources and Javadoc jars, signing, and Central Portal publishing. Leave `internal` packages out of the Javadoc.
 
 **Phase 1 is done when:**
 - `./mvnw verify` passes on a clean machine with JDK 25.
