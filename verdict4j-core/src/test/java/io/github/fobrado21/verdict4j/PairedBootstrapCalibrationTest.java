@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Random;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -71,6 +73,33 @@ class PairedBootstrapCalibrationTest {
         Tally tally = simulate(6, random -> Simulation.scores(random, 40, 5, 0.30), 0.30);
         assertTrue(tally.rate(tally.better()) >= 0.99, "called better " + tally.rate(tally.better()));
         assertEquals(0, tally.worse(), "called worse");
+    }
+
+    @Test
+    void withNoChangeTheWholePipelineCallsAWinnerAboutFivePercentOfTheTime() {
+        Tally tally = simulate(7, random -> throughTheFakeModel(random, 200, 0.30, 0.95, 0.0), 0.0);
+        assertFalseAlarmRates(tally);
+    }
+
+    @Test
+    void aBigImprovementThroughTheWholePipelineIsCalledBetterNearlyAlways() {
+        Tally tally = simulate(8, random -> throughTheFakeModel(random, 40, 0.50, 0.75, 0.20), 0.20);
+        assertTrue(tally.rate(tally.better()) >= 0.97, "called better " + tally.rate(tally.better()));
+        assertEquals(0, tally.worse(), "called worse");
+    }
+
+    // Case difficulty comes from the input, so both sides share it. Run noise comes from each
+    // model's own seed, so it's independent between the sides.
+    static Simulation.Dataset throughTheFakeModel(
+            Random random, int cases, double minRate, double maxRate, double shift) {
+        long batch = random.nextLong();
+        List<String> inputs = IntStream.range(0, cases).mapToObj(i -> batch + "/" + i).toList();
+        var difficulty = FakeModel.passRateByInput(minRate, maxRate);
+        FakeModel baseline = new FakeModel(random.nextLong(), difficulty);
+        FakeModel candidate = new FakeModel(random.nextLong(), request -> difficulty.applyAsDouble(request) + shift);
+        PairedScores scores = new RepeatedRuns(5)
+                .score(inputs, RepeatedRunsTest.scorer(baseline), RepeatedRunsTest.scorer(candidate));
+        return new Simulation.Dataset(scores.baseline(), scores.candidate());
     }
 
     private static void assertFalseAlarmRates(Tally tally) {
