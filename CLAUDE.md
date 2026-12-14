@@ -105,11 +105,22 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
     - The differences are sorted before resampling, so the order of the cases does not change the result.
     - The random generator is our own SplitMix64, not a JDK class, so a seed gives the same numbers on every JDK. A golden test pins one exact interval, and CI runs it on 17 and 25. Changing that value breaks the reproduction of old results, so it needs a deliberate decision.
     - Verdicts use strict inequalities: an interval that only touches zero is "can't tell".
-  - **The minimum is 10 cases** (`PairedBootstrap.MIN_CASES`).
-    - Measured over 2,000 simulations with no real change: a percentile interval runs narrow with few cases. A 95% interval called a winner about 10% of the time with 10 cases, 7–9% with 20, 6–7% with 40, and about 5% at 200.
-    - Below 10 cases it was 13–16%, so fewer than 10 are refused.
+  - **The minimum is 10 cases** (`PairedBootstrap.MIN_CASES`, package-private while this is open).
+    - A percentile interval runs narrow with few cases.
+    - Measured with no real change, 2,000 simulations per run, five master seeds, and each simulation with its own bootstrap seed. This is the share of runs where a 95% interval called a winner:
+
+      | Cases | Spread pass rates | Pass rates near 100% | 1–5 scores |
+      |---|---|---|---|
+      | 10 | 9.3–9.8% | 5.1–5.6% | 8.5–10.4% |
+      | 20 | 6.8–8.0% | 5.8–7.1% | 7.1–8.2% |
+      | 40 | 6.0–6.5% | 6.0–6.8% | 5.1–6.6% |
+      | 200 | 4.8–5.2% | 4.6–5.4% | 4.5–6.2% |
+
+    - An earlier single-seed run at 5 cases gave 13–16%, so fewer than 10 cases are refused.
     - Correcting for small samples (for example bootstrap-t, or an expanded percentile) is an open option.
-  - The calibration tests run at 200 cases, where 5% should hold. Their bands are about ±3 standard errors and were set before the results were seen. They passed on five master seeds.
+  - The calibration tests:
+    - The no-change and coverage tests use 200 cases, where 5% should hold. Their bands are about ±3 standard errors and were set before the results were seen. Every simulation gets its own bootstrap seed; one shared seed would give every dataset the same resampling plan.
+    - On five master seeds, every check stayed in its band. Coverage was 93.8–95.6%. Big changes were called in the right direction at least 98.1% of the time, and never in the wrong direction.
 - **The public API stays small.** Everything not meant for users is package-private or in an `internal` package.
 
 ## Phases

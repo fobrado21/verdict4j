@@ -85,13 +85,20 @@ class PairedBootstrapCalibrationTest {
     }
 
     static Tally simulate(long seed, Function<Random, Simulation.Dataset> scenario, double trueDifference) {
-        // Data is drawn in order from one seeded Random; the comparisons are deterministic, so
-        // running them in parallel can't change the counts.
+        // Each simulation gets its own bootstrap seed. With one shared seed, every dataset of the
+        // same size would be resampled with the same indices, and that plan's quirks wouldn't
+        // average out. Everything is drawn in order from one Random first, so running the
+        // comparisons in parallel can't change the counts.
         Random random = new Random(seed);
         Simulation.Dataset[] datasets = new Simulation.Dataset[SIMULATIONS];
-        Arrays.setAll(datasets, i -> scenario.apply(random));
+        long[] bootstrapSeeds = new long[SIMULATIONS];
+        for (int i = 0; i < SIMULATIONS; i++) {
+            datasets[i] = scenario.apply(random);
+            bootstrapSeeds[i] = random.nextLong();
+        }
         Comparison[] results = new Comparison[SIMULATIONS];
-        Arrays.parallelSetAll(results, i -> BOOTSTRAP.compare(datasets[i].baseline(), datasets[i].candidate()));
+        Arrays.parallelSetAll(results, i -> BOOTSTRAP.withSeed(bootstrapSeeds[i])
+                .compare(datasets[i].baseline(), datasets[i].candidate()));
 
         int better = 0;
         int worse = 0;

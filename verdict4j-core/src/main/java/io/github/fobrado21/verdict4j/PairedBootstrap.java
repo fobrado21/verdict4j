@@ -19,10 +19,10 @@ public final class PairedBootstrap {
 
     /**
      * {@link #compare} refuses fewer cases than this. With few cases a percentile interval runs a
-     * bit narrow: in simulations with no real change, a 95% interval called a winner about 10% of
-     * the time with 10 cases, 7-9% with 20, 6-7% with 40, and the expected 5% from about 200.
+     * bit narrow: in simulations with no real change, a 95% interval called a winner up to about 10%
+     * of the time with 10 cases, 6-8% with 20, 5-7% with 40, and the expected 5% at 200.
      */
-    public static final int MIN_CASES = 10;
+    static final int MIN_CASES = 10;
 
     private static final int MIN_RESAMPLES = 1_000;
     private static final int DEFAULT_RESAMPLES = 10_000;
@@ -68,8 +68,8 @@ public final class PairedBootstrap {
      * Compares the two sides. {@code baseline[i]} and {@code candidate[i]} must be scores for the
      * same case.
      *
-     * @throws IllegalArgumentException if the sides have different lengths, there are fewer than
-     *     {@link #MIN_CASES} cases, or a score is NaN or infinite
+     * @throws IllegalArgumentException if the sides have different lengths, there are fewer than 10
+     *     cases, or a score is NaN or infinite
      */
     public Comparison compare(double[] baseline, double[] candidate) {
         Objects.requireNonNull(baseline, "baseline");
