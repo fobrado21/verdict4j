@@ -163,6 +163,21 @@ class RepeatedRunsTest {
         assertInstanceOf(AssertionError.class, failure.getCause());
     }
 
+    // A user's regex like (.|\n)* can overflow the stack on a long answer. Stopping is right (a 0
+    // would punish the side with longer answers), but the report must still say which run it was.
+    @Test
+    void aStackOverflowStillNamesTheRun() {
+        Scorer<String> body = Scorer.passFail(input -> {
+            throw new StackOverflowError();
+        });
+
+        RunFailedException failure = assertThrows(RunFailedException.class,
+                () -> new RepeatedRuns(2).score(CASES, input -> 1, body));
+
+        assertEquals("candidate run 1 of 2 failed for case 0", failure.getMessage());
+        assertInstanceOf(StackOverflowError.class, failure.getCause());
+    }
+
     @Test
     void rejectsFewerThanOneRun() {
         assertThrows(IllegalArgumentException.class, () -> new RepeatedRuns(0));

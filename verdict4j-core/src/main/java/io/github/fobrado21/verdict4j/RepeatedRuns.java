@@ -61,9 +61,10 @@ final class RepeatedRuns {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RunFailedException(which + " was interrupted for case " + index, e);
-        } catch (Exception | AssertionError e) {
+        } catch (Exception | AssertionError | StackOverflowError e) {
             // An AssertionError only means a failed run inside Scorer.passFail. Here it would be a
             // numeric scorer misbehaving, and turning that into a quiet 0 would skew the result.
+            // A stack overflow usually comes from a user's regex on a long answer, e.g. (.|\n)*.
             throw new RunFailedException(which + " failed for case " + index, e);
         }
         if (!Double.isFinite(score)) {

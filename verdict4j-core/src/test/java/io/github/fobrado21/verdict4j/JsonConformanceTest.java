@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -89,14 +90,33 @@ class JsonConformanceTest {
         }
     }
 
+    // The checks use the lenient mode, so it gets the whole suite too. Only repeated keys may differ.
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("files")
+    void followsTheSuiteWhenRepeatedKeysAreAllowed(String name) throws IOException {
+        boolean accepted = accepts(read(name), Json::parseAllowingRepeatedKeys);
+
+        if (name.startsWith("y_")) {
+            assertEquals(true, accepted);
+        } else if (name.startsWith("n_")) {
+            assertEquals(false, accepted);
+        } else {
+            assertEquals(IMPLEMENTATION_DEFINED.get(name), accepted);
+        }
+    }
+
     @Test
     void theSuiteIsAllThere() throws IOException {
         assertEquals(318, files().count());
         assertEquals(IMPLEMENTATION_DEFINED.size(), files().filter(name -> name.startsWith("i_")).count());
     }
 
-    // Anything other than our own exception (StackOverflowError included) fails the test.
     private static boolean accepts(byte[] bytes) {
+        return accepts(bytes, Json::parse);
+    }
+
+    // Anything other than our own exception (StackOverflowError included) fails the test.
+    private static boolean accepts(byte[] bytes, Function<String, JsonValue> parser) {
         String text;
         try {
             text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
@@ -104,7 +124,7 @@ class JsonConformanceTest {
             return false;
         }
         try {
-            Json.parse(text);
+            parser.apply(text);
             return true;
         } catch (JsonException e) {
             return false;

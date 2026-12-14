@@ -25,6 +25,12 @@ class ChecksFuzzTest {
             String answer = random.nextBoolean() ? RandomJson.mutated(random)
                     : RandomJson.write(random, RandomJson.value(random));
 
+            // Wrapping two random documents under the same key reaches the repeated-key paths.
+            String repeated = "{\"a\": " + answer + ", \"a\": " + RandomJson.write(random, RandomJson.value(random)) + "}";
+            passesOrFails(repeated, () -> check(repeated).isValidJson());
+            passesOrFails(repeated, () -> check(repeated).hasJsonField("/a", "1"));
+            passesOrFails(repeated, () -> check(repeated).hasJsonField("/a/0", "1"));
+
             passesOrFails(answer, () -> check(answer).isValidJson());
             passesOrFails(answer, () -> check(answer).contains("a"));
             passesOrFails(answer, () -> check(answer).containsIgnoringCase("É"));

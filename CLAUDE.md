@@ -118,7 +118,9 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
     - A problem caused by the answer is always a failed check: `CheckFailedError`, a package-private `AssertionError`.
     - A mistake in the check itself stops the run: an empty text, a bad regex, a pointer without its leading `/` (with a "did you mean" hint), or a null.
     - Arguments are validated before the answer is read, so a bad pointer can't hide behind a bad answer.
-    - `ChecksFuzzTest` runs 5,000 random and broken answers through every check; only a pass or a `CheckFailedError` may come out.
+    - `ChecksFuzzTest` runs 5,000 random and broken answers through every check, including under a repeated key; only a pass or a `CheckFailedError` may come out. The lenient parsing mode the checks use also runs all of JSONTestSuite (every must-accept file passes, every must-reject file is refused).
+    - **The limit of that guarantee:** a user's own regex can still blow up on a long answer. For example, `(.|\n)*` overflows the stack. The run then stops with a `RunFailedException` that names it; a 0 would punish the side with longer answers.
+  - **Type looseness (known):** expected values are text, so expected "2" passes for both `2` and `"2"`, and "true" for both `true` and `"true"`. No check can expect `null`. Fixing that needs typed expected values in `Case`.
   - **The text checks:**
     - `containsIgnoringCase` compares character by character, so it gives the same result in every locale (tested under `tr-TR`).
     - Empty texts are refused: they are in every answer, so the check would decide nothing.
@@ -161,6 +163,9 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
   - **A run that couldn't happen stops the whole comparison** (`RunFailedException`). Examples are a failed model call or a mistake in a check. Such a run is never scored 0 and never dropped from one side only; either would bias the result. Retries are an open option.
   - **A failed check scores 0.** `Scorer.passFail(body)` gives 1 if the body finishes and 0 at the first `AssertionError`, from our checks, AssertJ, JUnit or a Java `assert` (Surefire turns those on). One body is one metric: the first failed check ends the run.
   - Outside `passFail`, an `AssertionError` from a scorer stops the comparison like any other exception, so a numeric score (such as a future 1–5 judge) never quietly becomes 0.
+  - **Next (for the report and the JUnit extension):**
+    - `passFail` throws away the failure message, and `Scorer` returns only a `double`. Reshape it, while it is package-private, to keep the reason for each failed run.
+    - The report must flag a check that fails on every run of both sides. That is usually a setup mistake, and otherwise it reads as "can't tell".
 - **Calls to real models are opt-in.** They run only with an explicit flag and a budget cap, and the API keys come from environment variables. Never commit a key.
 - **The statistics are code that others will trust.**
   - Phase 1 uses a paired bootstrap over cases. It resamples whole cases and keeps the before and after of each case together. It reports a percentile 95% interval and uses a seeded random generator, so a run can be reproduced.
