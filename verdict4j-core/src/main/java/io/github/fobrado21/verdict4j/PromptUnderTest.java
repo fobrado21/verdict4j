@@ -1,0 +1,84 @@
+package io.github.fobrado21.verdict4j;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+
+/**
+ * A system prompt and the model it runs on: one version of a prompt-based feature. Two of these
+ * with different prompts compare a prompt change; with different models, a model switch.
+ */
+public final class PromptUnderTest {
+
+    private final String systemPrompt;
+    private final Model model;
+
+    private PromptUnderTest(String systemPrompt, Model model) {
+        this.systemPrompt = systemPrompt;
+        this.model = model;
+    }
+
+    public static PromptUnderTest of(String systemPrompt, Model model) {
+        return new PromptUnderTest(Objects.requireNonNull(systemPrompt, "systemPrompt"),
+                Objects.requireNonNull(model, "model"));
+    }
+
+    /**
+     * Reads the system prompt from a UTF-8 file on the classpath, such as
+     * {@code prompts/support.txt} under {@code src/test/resources}.
+     *
+     * @throws IllegalArgumentException if the file isn't there or isn't valid UTF-8
+     */
+    public static PromptUnderTest fromResource(String resource, Model model) {
+        Objects.requireNonNull(resource, "resource");
+        Objects.requireNonNull(model, "model");
+        String path = resource.startsWith("/") ? resource.substring(1) : resource;
+        ClassLoader loader = Thread.currentThread().getContextClassLoader();
+        if (loader == null) {
+            loader = PromptUnderTest.class.getClassLoader();
+        }
+        try (InputStream in = loader.getResourceAsStream(path)) {
+            if (in == null) {
+                throw new IllegalArgumentException(
+                        "prompt " + path + " isn't on the classpath; put it under src/test/resources/" + path);
+            }
+            return of(decode(in.readAllBytes(), path), model);
+        } catch (IOException e) {
+            throw new UncheckedIOException("couldn't read prompt " + path, e);
+        }
+    }
+
+    /** Sends {@code input} with this prompt and returns the model's answer. */
+    public String run(String input) {
+        return model.generate(ModelRequest.of(systemPrompt, Objects.requireNonNull(input, "input"))).text();
+    }
+
+    public String systemPrompt() {
+        return systemPrompt;
+    }
+
+    public Model model() {
+        return model;
+    }
+
+    @Override
+    public String toString() {
+        String start = systemPrompt.length() > 40 ? systemPrompt.substring(0, 40) + "…" : systemPrompt;
+        return "PromptUnderTest[" + start.replace("\n", " ") + "]";
+    }
+
+    private static String decode(byte[] bytes, String path) {
+        int start = bytes.length >= 3 && bytes[0] == (byte) 0xEF && bytes[1] == (byte) 0xBB && bytes[2] == (byte) 0xBF
+                ? 3 : 0;
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, start, bytes.length - start))
+                    .toString();
+        } catch (CharacterCodingException e) {
+            throw new IllegalArgumentException("prompt " + path + " isn't valid UTF-8", e);
+        }
+    }
+}

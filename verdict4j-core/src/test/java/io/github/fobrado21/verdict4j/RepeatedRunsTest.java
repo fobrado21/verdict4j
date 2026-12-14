@@ -124,33 +124,70 @@ class RepeatedRunsTest {
     // counts, so AssertJ or JUnit assertions work as checks too.
     @Test
     void aPassFailBodyScoresOneOrZero() {
-        Scorer<String> body = Scorer.passFail(input -> {
+        Scorer.Body<String> body = input -> {
             if (input.equals("1")) {
                 Checks.check("no order number here").contains("1234");
             }
             if (input.equals("2")) {
                 throw new AssertionError("from another assertion library");
             }
-        });
+        };
 
-        PairedScores scores = new RepeatedRuns(2).score(List.of("0", "1", "2"), body, body);
+        PairedScores scores = new RepeatedRuns(2).passFail(List.of("0", "1", "2"), body, body);
 
         assertArrayEquals(new double[] {1, 0, 0}, scores.baseline());
         assertArrayEquals(new double[] {1, 0, 0}, scores.candidate());
+    }
+
+    // The report needs to say why a run failed, not just that it did.
+    @Test
+    void keepsTheReasonForEveryFailedRun() {
+        Map<String, Integer> runsSoFar = new HashMap<>();
+        Scorer.Body<String> failsOddRuns = input -> {
+            int run = runsSoFar.merge(input, 1, Integer::sum);
+            if (run % 2 == 1) {
+                throw new AssertionError("run " + run + " of case " + input);
+            }
+        };
+
+        PairedScores scores = new RepeatedRuns(3).passFail(List.of("a", "b"), input -> { }, failsOddRuns);
+
+        assertEquals(List.of(List.of(), List.of()), scores.baselineFailures());
+        assertEquals(List.of(List.of("run 1 of case a", "run 3 of case a"), List.of("run 1 of case b", "run 3 of case b")),
+                scores.candidateFailures());
+        assertArrayEquals(new double[] {1.0 / 3, 1.0 / 3}, scores.candidate(), 1e-12);
+    }
+
+    @Test
+    void aFailureWithoutAMessageStillSaysWhatFailed() {
+        PairedScores scores = new RepeatedRuns(1).passFail(List.of("a"), input -> { throw new AssertionError(); },
+                input -> { });
+
+        assertEquals(List.of(List.of("java.lang.AssertionError")), scores.baselineFailures());
     }
 
     // Only a failed assertion is a failed run. Anything else (the model call broke, say) still stops
     // the comparison, so it can't drag a side's score down.
     @Test
     void aPassFailBodyStillStopsOnOtherExceptions() {
-        Scorer<String> body = Scorer.passFail(input -> {
+        Scorer.Body<String> body = input -> {
             throw new IOException("connection reset");
-        });
+        };
 
         RunFailedException failure = assertThrows(RunFailedException.class,
-                () -> new RepeatedRuns(1).score(CASES, body, body));
+                () -> new RepeatedRuns(1).passFail(CASES, body, body));
 
         assertInstanceOf(IOException.class, failure.getCause());
+    }
+
+    @Test
+    void namesCasesByTheirIdWhenItHasOne() {
+        List<Case> cases = List.of(Case.of("order-7", "x", Map.of()));
+
+        RunFailedException failure = assertThrows(RunFailedException.class,
+                () -> new RepeatedRuns(1).passFail(cases, c -> { }, c -> { throw new IOException("timeout"); }));
+
+        assertEquals("candidate run 1 of 1 failed for case \"order-7\"", failure.getMessage());
     }
 
     // A numeric scorer (a 1-5 judge, say) must never turn an AssertionError into a silent 0.
@@ -167,12 +204,12 @@ class RepeatedRunsTest {
     // would punish the side with longer answers), but the report must still say which run it was.
     @Test
     void aStackOverflowStillNamesTheRun() {
-        Scorer<String> body = Scorer.passFail(input -> {
+        Scorer.Body<String> body = input -> {
             throw new StackOverflowError();
-        });
+        };
 
         RunFailedException failure = assertThrows(RunFailedException.class,
-                () -> new RepeatedRuns(2).score(CASES, input -> 1, body));
+                () -> new RepeatedRuns(2).passFail(CASES, input -> { }, body));
 
         assertEquals("candidate run 1 of 2 failed for case 0", failure.getMessage());
         assertInstanceOf(StackOverflowError.class, failure.getCause());
