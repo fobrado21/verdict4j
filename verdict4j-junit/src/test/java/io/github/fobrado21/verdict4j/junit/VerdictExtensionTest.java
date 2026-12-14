@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtensionConfigurationException;
@@ -110,6 +111,18 @@ class VerdictExtensionTest {
         assertInstanceOf(RunFailedException.class, failure);
         assertEquals("candidate run 1 of 5 failed for case \"order-3\"", failure.getMessage());
         assertInstanceOf(UncheckedIOException.class, failure.getCause());
+    }
+
+    // Real-model tests are opt-in, typically with assumeTrue(apiKey != null). An assumption that
+    // fails must skip the test, wherever it is, not fail it.
+    @Test
+    void aFailedAssumptionInTheMethodSkipsTheTest() {
+        run(AssumptionInBody.class).assertStatistics(stats -> stats.started(1).aborted(1).failed(0));
+    }
+
+    @Test
+    void aFailedAssumptionInAVersionMethodSkipsTheTest() {
+        run(AssumptionInBaseline.class).assertStatistics(stats -> stats.started(1).aborted(1).failed(0));
     }
 
     // Model calls cost money, so a comparison that can't give a verdict must fail before the first.
@@ -317,6 +330,39 @@ class VerdictExtensionTest {
         void answers(Case c, PromptUnderTest reply) {
             reply.run(c.input());
         }
+    }
+
+    static class AssumptionInBody {
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases("cases/orders.jsonl")
+        void needsAnApiKey(Case c, String version) {
+            Assumptions.assumeTrue(false, "no API key");
+        }
+    }
+
+    static class AssumptionInBaseline {
+        @Baseline
+        static String before() {
+            Assumptions.assumeTrue(false, "no API key");
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases("cases/orders.jsonl")
+        void answers(Case c, String version) {}
     }
 
     static class TooFewCases {

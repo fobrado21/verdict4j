@@ -38,34 +38,41 @@ verdict4j runs the same cases before and after the change, repeats each run, and
    - **can't tell yet:** the interval crosses zero. A later phase also says how many more cases would settle it.
 6. **The cost.** Tokens, money and latency, before and after.
 
-### What a user writes (a design sketch, not a final API)
+### What a user writes (the real API)
 
 ```java
-@PromptTest(runs = 5)
 class SupportReplyTest {
 
-  @Prompt("prompts/support-reply.txt")
-  PromptUnderTest reply;
+  static final Model MODEL = FakeModel.of(1, 0.9); // or a real provider
 
-  @Cases("cases/support.jsonl")
-  void answersCorrectly(Case c) {
-    var answer = reply.run(c.input());
-    check(answer).contains(c.expected("orderNumber"));
+  @Baseline
+  static PromptUnderTest before() { return PromptUnderTest.fromResource("prompts/support-v1.txt", MODEL); }
+
+  @Candidate
+  static PromptUnderTest after() { return PromptUnderTest.fromResource("prompts/support-v2.txt", MODEL); }
+
+  @Cases("cases/support.jsonl")            // runs = 5 by default
+  void answersWithTheOrderNumber(Case c, PromptUnderTest reply) {
+    check(reply.run(c.input())).contains(c.expected("orderNumber"));
   }
 }
 ```
 
-### What a user gets (a design sketch)
+- Without JUnit, the same comparison is `Experiment.of(cases).compare(before(), after(), (c, reply) -> ...)`.
+- **One method is one metric, and each method runs both sides again.** Three metrics means three times the model calls, until the Phase 2 response cache.
+
+### What a user gets (today)
 
 ```
-support-reply.txt   main → this branch
-40 cases × 5 runs   model: <model id>
-
-Order number correct   92% → 97%           ✅ better (confident)
-Tone (1–5)             4.10 → 4.25         ⚪ can't tell yet
-Cost per answer        $0.0021 → $0.0024   +14%
-Latency (median)       1.8 s → 2.3 s       +0.5 s
+verdict4j: SupportReplyTest.answersWithTheOrderNumber
+  40 cases, 5 runs each
+  baseline   92.0% of runs passed
+  candidate  97.0% of runs passed
+  change     +5.0 points, 95% interval +2.0 to +8.0
+  verdict    better
 ```
+
+Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost and latency per answer.
 
 ## Decisions
 
@@ -91,6 +98,10 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 | Open source | Yes, from the first commit | |
 
 **Open decisions (ask the owner):**
+- **Whether a confident "worse" fails the JUnit test by default.** Shipped for now: no, it is reported only (`@Cases(failOn = {})`), and `failOn = Verdict.WORSE` opts in.
+  - Why: with no real change, about 1 method in 30 at 40 cases still comes out "worse". With 20 such methods, about 45% of unchanged CI runs would go red, and a rerun often passes.
+  - The cost: by default, no regression ever turns the build red; the verdict is only in the log.
+  - Revisit with Phase 3, which adds the CI gate.
 - A small-sample correction for the interval: see the statistics rules below.
 - Retries for failed model calls. Settle this before the first real provider. Today one failed call stops the comparison, so one timeout in 400 paid calls throws away the whole run. The official SDKs retry some errors on their own; check how when adding the provider.
 - The first provider: the Anthropic official Java SDK, or the OpenAI official Java SDK. The OpenAI SDK can also reach local models through OpenAI-compatible servers.
@@ -160,6 +171,7 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
   - A version can be any type: a `PromptUnderTest` (a system prompt and a model), a model, or the user's own pipeline. `CaseRun<V>` is the body of one run.
   - `Experiment.of` refuses fewer than 10 cases and repeated ids **before any model is called**, because calls cost money.
   - The result (`ExperimentResult`) keeps the `Comparison` and, per case (`CaseResult`, carrying the `Case` and so its id), the passed runs on each side and the reason every failed run gave.
+    - Both are final classes with package-private constructors, not records, so Phase 2 can add judge scores without breaking anyone.
   - `summary()` prints plain ASCII text: the pass rates, the change and its interval, the verdict, up to 3 cases that got worse with their first reason, and a warning when every run failed on both sides.
   - `RepeatedRuns` and `Scorer` stay package-private engine parts behind it.
 - **Repeated runs** (`RepeatedRuns`, the engine behind `Experiment`):
@@ -175,9 +187,10 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
     - So the whole comparison is **one test entry**. `@BeforeEach` runs once around all the runs, and every run shares one test instance.
   - Case files are found on the test classpath from its root: `cases/x.jsonl` is `src/test/resources/cases/x.jsonl`.
   - **What fails the test:**
-    - Only the verdicts listed in `@Cases(failOn = …)`. **The default is none: the verdict is reported, not enforced.** With no real change, about 1 method in 30 at 40 cases comes out "worse", so 20 methods failing on "worse" would turn about 45% of unchanged CI runs red, and a rerun makes new model calls that often pass. `failOn = Verdict.WORSE` opts in; `{WORSE, CANT_TELL}` demands a confident gain.
+    - Only the verdicts listed in `@Cases(failOn = …)`. The default is none, so the verdict is reported, not enforced; that default is an open decision (see above). `failOn = Verdict.WORSE` opts in; `{WORSE, CANT_TELL}` demands a confident gain.
     - Always: every run failing on both sides. That is a broken test, which would otherwise read as "can't tell" forever.
     - Configuration mistakes are `ExtensionConfigurationException`s with a fix in the message: a missing case file, fewer than 10 cases, a missing or repeated `@Baseline`/`@Candidate`, or a version of the wrong type. A wrong method signature is a `ParameterResolutionException`.
+  - **A failed assumption skips the test, wherever it is.** In the method, `@BeforeEach` or a version method: real-model tests are opt-in, typically with `assumeTrue(apiKey != null)`. Inside the method it arrives wrapped in a `RunFailedException`, which the extension unwraps.
   - Output: the summary is printed to stdout (prefixed `verdict4j: Class.method`) and published as a JUnit report entry under the key `verdict4j`.
   - Tests use JUnit's `EngineTestKit` on nested fixture classes, which Surefire doesn't discover by itself; each test asserts its fixture's test actually started.
 - **Calls to real models are opt-in.** They run only with an explicit flag and a budget cap, and the API keys come from environment variables. Never commit a key.

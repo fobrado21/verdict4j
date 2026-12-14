@@ -4,6 +4,7 @@ import io.github.fobrado21.verdict4j.Case;
 import io.github.fobrado21.verdict4j.CaseFile;
 import io.github.fobrado21.verdict4j.Experiment;
 import io.github.fobrado21.verdict4j.ExperimentResult;
+import io.github.fobrado21.verdict4j.RunFailedException;
 import io.github.fobrado21.verdict4j.Verdict;
 import java.io.IOException;
 import java.io.InputStream;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
 import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.commons.support.HierarchyTraversalMode;
 import org.junit.platform.commons.support.ReflectionSupport;
+import org.opentest4j.TestAbortedException;
 
 /**
  * Runs {@link Cases} methods. JUnit's own call of the method is skipped; instead the method is
@@ -80,8 +82,17 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         } catch (IllegalArgumentException e) {
             throw new ExtensionConfigurationException(settings.get().value() + ": " + e.getMessage(), e);
         }
-        ExperimentResult result = experiment.compare(baseline, candidate,
-                (c, version) -> ReflectionSupport.invokeMethod(method, instance, c, version));
+        ExperimentResult result;
+        try {
+            result = experiment.compare(baseline, candidate,
+                    (c, version) -> ReflectionSupport.invokeMethod(method, instance, c, version));
+        } catch (RunFailedException e) {
+            // A failed assumption (say, no API key for a real model) skips the test, as anywhere else.
+            if (e.getCause() instanceof TestAbortedException aborted) {
+                throw aborted;
+            }
+            throw e;
+        }
 
         String summary = result.summary();
         context.publishReportEntry(REPORT_KEY, summary);

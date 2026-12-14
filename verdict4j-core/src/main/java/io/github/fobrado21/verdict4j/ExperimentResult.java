@@ -6,19 +6,37 @@ import java.util.Locale;
 import java.util.Objects;
 
 /**
- * What an {@link Experiment} found: the comparison of pass rates, and how each case did.
- *
- * @param runs how many times each case ran on each version
- * @param comparison the pass rates on both sides, the interval for the change, and the verdict
- * @param cases how each case did, in the order of the case file
+ * What an {@link Experiment} found: the comparison of pass rates, and how each case did. Made by
+ * {@link Experiment}; a class rather than a record, so later versions can add to it without
+ * breaking anyone.
  */
-public record ExperimentResult(int runs, Comparison comparison, List<CaseResult> cases) {
+public final class ExperimentResult {
 
     private static final int WORST_CASES_SHOWN = 3;
 
-    public ExperimentResult {
-        Objects.requireNonNull(comparison, "comparison");
-        cases = List.copyOf(cases);
+    private final int runs;
+    private final Comparison comparison;
+    private final List<CaseResult> cases;
+
+    ExperimentResult(int runs, Comparison comparison, List<CaseResult> cases) {
+        this.runs = runs;
+        this.comparison = Objects.requireNonNull(comparison, "comparison");
+        this.cases = List.copyOf(cases);
+    }
+
+    /** How many times each case ran on each version. */
+    public int runs() {
+        return runs;
+    }
+
+    /** The pass rates on both sides, the interval for the change, and the verdict. */
+    public Comparison comparison() {
+        return comparison;
+    }
+
+    /** How each case did, in the order of the case file. */
+    public List<CaseResult> cases() {
+        return cases;
     }
 
     /** True when no run passed on either side, which usually means the test itself is broken. */
@@ -59,7 +77,7 @@ public record ExperimentResult(int runs, Comparison comparison, List<CaseResult>
             CaseResult c = worse.get(i);
             text.append('\n').append(String.format(Locale.ROOT, "%-10s %s: %d/%d -> %d/%d runs passed (%s)",
                     i == 0 ? "got worse" : "", c.testCase().id(), c.baselinePassed(), runs, c.candidatePassed(), runs,
-                    c.candidateFailures().get(0)));
+                    firstReason(c.candidateFailures())));
         }
         if (worse.size() > WORST_CASES_SHOWN) {
             text.append('\n').append(String.format(Locale.ROOT, "%-10s and %d more", "", worse.size() - WORST_CASES_SHOWN));
@@ -68,9 +86,18 @@ public record ExperimentResult(int runs, Comparison comparison, List<CaseResult>
             CaseResult first = cases.get(0);
             text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "warning",
                     "every run failed on both sides, so the test itself is probably broken. First failure ("
-                            + first.testCase().id() + "): " + first.baselineFailures().get(0)));
+                            + first.testCase().id() + "): " + firstReason(first.baselineFailures())));
         }
         return text.toString();
+    }
+
+    @Override
+    public String toString() {
+        return "ExperimentResult[" + cases.size() + " cases, " + runs + " runs, " + comparison.verdict() + "]";
+    }
+
+    private static String firstReason(List<String> failures) {
+        return failures.isEmpty() ? "no reason given" : failures.get(0);
     }
 
     private static void line(StringBuilder text, String label, String value) {
