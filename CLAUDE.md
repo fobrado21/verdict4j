@@ -84,6 +84,7 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 | Open source | Yes, from the first commit | |
 
 **Open decisions (ask the owner):**
+- A small-sample correction for the interval: see the statistics rules below.
 - The first provider: the Anthropic official Java SDK, or the OpenAI official Java SDK. The OpenAI SDK can also reach local models through OpenAI-compatible servers.
 
 ## Architecture rules
@@ -98,6 +99,17 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
     - **Zero change:** a 95% interval still gives a "confident" verdict about 5% of the time. That is correct behaviour, so a test that expects "can't tell" for one zero-change example would be flaky. Instead, simulate many datasets with no real change and check that the rate of confident verdicts is close to 5%.
     - **Large change:** the verdict is confident in nearly all simulations.
     - **Seeds:** the same seed always gives the same result.
+  - How it is built (`PairedBootstrap`):
+    - Defaults: 10,000 resamples, a 95% level and seed 42.
+    - Percentiles use linear interpolation (R type 7, NumPy's default).
+    - The differences are sorted before resampling, so the order of the cases does not change the result.
+    - The random generator is our own SplitMix64, not a JDK class, so a seed gives the same numbers on every JDK. A golden test pins one exact interval, and CI runs it on 17 and 25. Changing that value breaks the reproduction of old results, so it needs a deliberate decision.
+    - Verdicts use strict inequalities: an interval that only touches zero is "can't tell".
+  - **The minimum is 10 cases** (`PairedBootstrap.MIN_CASES`).
+    - Measured over 2,000 simulations with no real change: a percentile interval runs narrow with few cases. A 95% interval called a winner about 10% of the time with 10 cases, 7–9% with 20, 6–7% with 40, and about 5% at 200.
+    - Below 10 cases it was 13–16%, so fewer than 10 are refused.
+    - Correcting for small samples (for example bootstrap-t, or an expanded percentile) is an open option.
+  - The calibration tests run at 200 cases, where 5% should hold. Their bands are about ±3 standard errors and were set before the results were seen. They passed on five master seeds.
 - **The public API stays small.** Everything not meant for users is package-private or in an `internal` package.
 
 ## Phases
