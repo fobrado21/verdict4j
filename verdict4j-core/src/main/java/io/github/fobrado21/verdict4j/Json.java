@@ -5,6 +5,7 @@ import io.github.fobrado21.verdict4j.JsonValue.JsonBoolean;
 import io.github.fobrado21.verdict4j.JsonValue.JsonNull;
 import io.github.fobrado21.verdict4j.JsonValue.JsonNumber;
 import io.github.fobrado21.verdict4j.JsonValue.JsonObject;
+import io.github.fobrado21.verdict4j.JsonValue.JsonRepeated;
 import io.github.fobrado21.verdict4j.JsonValue.JsonString;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -17,8 +18,8 @@ import java.util.Objects;
  * A strict JSON parser (RFC 8259), so core needs no JSON library.
  *
  * <p>It accepts exactly one value with optional whitespace around it, and nothing else: no
- * comments, trailing commas, single quotes, NaN or leading zeros. Keys must be unique. Numbers
- * keep their text. Nesting is capped at {@link #MAX_DEPTH}, so deep input fails cleanly instead
+ * comments, trailing commas, single quotes, NaN or leading zeros. Keys must be unique unless the
+ * caller allows repeats. Numbers keep their text. Nesting is capped at {@link #MAX_DEPTH}, so deep input fails cleanly instead
  * of overflowing the stack. Every problem is a {@link JsonException}.
  *
  * <p>Checked against all of JSONTestSuite and against jackson-core on random documents; see the
@@ -29,14 +30,29 @@ final class Json {
     static final int MAX_DEPTH = 512;
 
     private final String text;
+    private final boolean allowRepeatedKeys;
     private int pos;
 
-    private Json(String text) {
+    private Json(String text, boolean allowRepeatedKeys) {
         this.text = text;
+        this.allowRepeatedKeys = allowRepeatedKeys;
     }
 
+    /** Parses {@code text}, refusing a key that appears twice in one object. */
     static JsonValue parse(String text) {
-        Json parser = new Json(Objects.requireNonNull(text, "text"));
+        return parse(text, false);
+    }
+
+    /**
+     * Parses {@code text}, allowing a repeated key as RFC 8259 does. Its values are kept together in
+     * a {@link JsonRepeated}, so a caller can see the ambiguity instead of a silent winner.
+     */
+    static JsonValue parseAllowingRepeatedKeys(String text) {
+        return parse(text, true);
+    }
+
+    private static JsonValue parse(String text, boolean allowRepeatedKeys) {
+        Json parser = new Json(Objects.requireNonNull(text, "text"), allowRepeatedKeys);
         parser.skipWhitespace();
         JsonValue value = parser.value(0);
         parser.skipWhitespace();
@@ -94,13 +110,13 @@ final class Json {
             }
             int keyStart = pos;
             String key = string();
-            if (members.containsKey(key)) {
+            if (!allowRepeatedKeys && members.containsKey(key)) {
                 throw error("duplicate key \"" + key + "\"", keyStart);
             }
             skipWhitespace();
             expect(':', "expected ':' after the key");
             skipWhitespace();
-            members.put(key, value(depth));
+            members.merge(key, value(depth), Json::repeated);
             skipWhitespace();
             if (pos >= text.length()) {
                 throw errorAtEnd("expected ',' or '}'");
@@ -293,6 +309,17 @@ final class Json {
         if (depth > MAX_DEPTH) {
             throw error("nested deeper than " + MAX_DEPTH + " levels", pos);
         }
+    }
+
+    private static JsonValue repeated(JsonValue earlier, JsonValue later) {
+        List<JsonValue> values = new ArrayList<>();
+        if (earlier instanceof JsonRepeated repeated) {
+            values.addAll(repeated.values());
+        } else {
+            values.add(earlier);
+        }
+        values.add(later);
+        return new JsonRepeated(List.copyOf(values));
     }
 
     private static boolean isDigit(char c) {

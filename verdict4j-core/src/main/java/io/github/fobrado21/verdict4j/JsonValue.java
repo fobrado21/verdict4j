@@ -24,4 +24,10 @@ sealed interface JsonValue {
     enum JsonNull implements JsonValue {
         NULL
     }
+
+    /**
+     * Every value of a key that appeared more than once, in order. Only {@link
+     * Json#parseAllowingRepeatedKeys} makes these, so callers can tell the value is ambiguous.
+     */
+    record JsonRepeated(List<JsonValue> values) implements JsonValue {}
 }

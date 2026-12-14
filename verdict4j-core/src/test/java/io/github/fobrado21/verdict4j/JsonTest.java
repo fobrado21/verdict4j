@@ -139,6 +139,22 @@ class JsonTest {
         assertEquals("nested deeper than " + limit + " levels", failure.getMessage());
     }
 
+    // RFC 8259 allows a repeated key. Where we allow it, every value is kept so a caller can tell.
+    @Test
+    void canKeepEveryValueOfARepeatedKey() {
+        JsonObject object = (JsonObject) Json.parseAllowingRepeatedKeys("{\"a\": 1, \"b\": 2, \"a\": 3, \"a\": 4}");
+
+        assertEquals(List.of("a", "b"), List.copyOf(object.members().keySet()));
+        assertEquals(new JsonValue.JsonRepeated(List.of(new JsonNumber("1"), new JsonNumber("3"), new JsonNumber("4"))),
+                object.members().get("a"));
+        assertEquals(new JsonNumber("2"), object.members().get("b"));
+    }
+
+    @Test
+    void refusesARepeatedKeyByDefault() {
+        assertThrows(JsonException.class, () -> Json.parse("{\"a\": 1, \"a\": 2}"));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"[", "{\"a\":", "[{\"a\":"})
     void deepNestingFailsCleanlyInsteadOfOverflowingTheStack(String opener) {

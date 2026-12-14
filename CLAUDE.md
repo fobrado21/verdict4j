@@ -110,7 +110,29 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
     - All of JSONTestSuite, copied unchanged into `src/test/resources/jsontestsuite` (MIT, pinned commit; `.gitattributes` keeps its bytes exact). Every must-accept file is accepted, except the two with repeated keys, which we reject on purpose. Every must-reject file is rejected. The 35 files left up to the parser are pinned in `JsonConformanceTest`.
     - A comparison against strict `jackson-core` (`JsonDifferentialTest`): 3,000 random valid documents give identical values, number text and key order. 20,000 randomly broken ones get the same accept/reject decision.
     - The one known difference: Jackson refuses a broken surrogate escape inside a key, but not inside a value, and we treat both alike. It happened once in 20,000.
-  - **Before writing the "valid JSON" check:** `Json` refuses repeated keys everywhere. That is right for case files. But RFC 8259 and default Jackson (likely what the user's production code runs) accept repeated keys. So make repeated keys a choice per use, and pin the check's behaviour with a test first.
+  - **Repeated keys are a choice per use.**
+    - `Json.parse` refuses them, which is right for case files.
+    - `Json.parseAllowingRepeatedKeys` allows them, as RFC 8259 and default Jackson do, and keeps all the values in a `JsonRepeated`. A caller can then see the ambiguity instead of a silent winner.
+- **Exact checks**: `Checks.check(answer)` returns an `AnswerCheck`, and the checks chain. They are `contains`, `containsIgnoringCase`, `doesNotContain`, `matches` (the whole answer), `containsPattern` (anywhere), `isValidJson` and `hasJsonField(pointer, expected)`.
+  - **The boundary:**
+    - A problem caused by the answer is always a failed check: `CheckFailedError`, a package-private `AssertionError`.
+    - A mistake in the check itself stops the run: an empty text, a bad regex, a pointer without its leading `/` (with a "did you mean" hint), or a null.
+    - Arguments are validated before the answer is read, so a bad pointer can't hide behind a bad answer.
+    - `ChecksFuzzTest` runs 5,000 random and broken answers through every check; only a pass or a `CheckFailedError` may come out.
+  - **The text checks:**
+    - `containsIgnoringCase` compares character by character, so it gives the same result in every locale (tested under `tr-TR`).
+    - Empty texts are refused: they are in every answer, so the check would decide nothing.
+    - As in Java, '.' stops at a line break; `Pattern` overloads take flags such as `DOTALL`.
+  - **`isValidJson`:**
+    - Any single JSON value passes, including a top-level scalar, and repeated keys are allowed.
+    - **A markdown code block fails.** The fence isn't stripped, because the user's production parser would fail on it too; the message says so.
+  - **`hasJsonField`:**
+    - The path is a JSON Pointer (RFC 6901), not a home-made dotted path. `~1` means '/' and `~0` means '~'; an empty pointer means the whole answer. An index with a leading zero, `-`, or one out of range means "nothing there".
+    - Comparing against the text from the case file: a string must match exactly; a number matches by value when the expected text is a JSON number (3.5 = 3.50 = 35e-1, compared with `BigDecimal.compareTo`); a boolean must be "true" or "false"; null, an object or an array never match.
+    - "01234" is not a JSON number, so it never equals the number 1234.
+    - A repeated key on the path fails; elsewhere in the answer it doesn't matter.
+    - Huge exponents are safe: `compareTo` only rescales numbers of the same magnitude, and exponents too large for `BigDecimal` fall back to comparing the text.
+  - Failure messages show the answer quoted, escaped and cut to 200 characters, with its length.
 - **Case files** are JSON Lines, read by `CaseFile.read(InputStream, source)`. Finding files on disk or on the classpath belongs to the JUnit extension.
   - Format: one object per line, UTF-8 (a leading BOM and CRLF are fine), blank lines skipped.
   - Keys, in any order:
@@ -136,7 +158,9 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
   - Every case runs N times on each side, and the scores are averaged per case.
   - Runs alternate baseline, candidate, baseline, …, so drift during a session hits both sides alike.
   - The runner is sequential for now; it will get an executor when a real provider needs one.
-  - **A failed run stops the whole comparison** (`RunFailedException`). It is never scored 0 and never dropped from one side only; either would bias the result. Retries are an open option.
+  - **A run that couldn't happen stops the whole comparison** (`RunFailedException`). Examples are a failed model call or a mistake in a check. Such a run is never scored 0 and never dropped from one side only; either would bias the result. Retries are an open option.
+  - **A failed check scores 0.** `Scorer.passFail(body)` gives 1 if the body finishes and 0 at the first `AssertionError`, from our checks, AssertJ, JUnit or a Java `assert` (Surefire turns those on). One body is one metric: the first failed check ends the run.
+  - Outside `passFail`, an `AssertionError` from a scorer stops the comparison like any other exception, so a numeric score (such as a future 1–5 judge) never quietly becomes 0.
 - **Calls to real models are opt-in.** They run only with an explicit flag and a budget cap, and the API keys come from environment variables. Never commit a key.
 - **The statistics are code that others will trust.**
   - Phase 1 uses a paired bootstrap over cases. It resamples whole cases and keeps the before and after of each case together. It reports a percentile 95% interval and uses a seeded random generator, so a run can be reproduced.

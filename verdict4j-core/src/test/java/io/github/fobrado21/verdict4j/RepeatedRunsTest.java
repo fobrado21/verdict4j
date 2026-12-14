@@ -120,6 +120,49 @@ class RepeatedRunsTest {
         assertEquals(40, result.cases());
     }
 
+    // A run of checks passes if it finishes and fails on the first failed check. Any AssertionError
+    // counts, so AssertJ or JUnit assertions work as checks too.
+    @Test
+    void aPassFailBodyScoresOneOrZero() {
+        Scorer<String> body = Scorer.passFail(input -> {
+            if (input.equals("1")) {
+                Checks.check("no order number here").contains("1234");
+            }
+            if (input.equals("2")) {
+                throw new AssertionError("from another assertion library");
+            }
+        });
+
+        PairedScores scores = new RepeatedRuns(2).score(List.of("0", "1", "2"), body, body);
+
+        assertArrayEquals(new double[] {1, 0, 0}, scores.baseline());
+        assertArrayEquals(new double[] {1, 0, 0}, scores.candidate());
+    }
+
+    // Only a failed assertion is a failed run. Anything else (the model call broke, say) still stops
+    // the comparison, so it can't drag a side's score down.
+    @Test
+    void aPassFailBodyStillStopsOnOtherExceptions() {
+        Scorer<String> body = Scorer.passFail(input -> {
+            throw new IOException("connection reset");
+        });
+
+        RunFailedException failure = assertThrows(RunFailedException.class,
+                () -> new RepeatedRuns(1).score(CASES, body, body));
+
+        assertInstanceOf(IOException.class, failure.getCause());
+    }
+
+    // A numeric scorer (a 1-5 judge, say) must never turn an AssertionError into a silent 0.
+    @Test
+    void anAssertionErrorFromANumericScorerStopsTheComparison() {
+        RunFailedException failure = assertThrows(RunFailedException.class,
+                () -> new RepeatedRuns(1).score(CASES, input -> { throw new AssertionError("oops"); }, input -> 1));
+
+        assertEquals("baseline run 1 of 1 failed for case 0", failure.getMessage());
+        assertInstanceOf(AssertionError.class, failure.getCause());
+    }
+
     @Test
     void rejectsFewerThanOneRun() {
         assertThrows(IllegalArgumentException.class, () -> new RepeatedRuns(0));

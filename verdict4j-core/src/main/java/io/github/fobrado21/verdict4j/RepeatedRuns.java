@@ -61,7 +61,9 @@ final class RepeatedRuns {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RunFailedException(which + " was interrupted for case " + index, e);
-        } catch (Exception e) {
+        } catch (Exception | AssertionError e) {
+            // An AssertionError only means a failed run inside Scorer.passFail. Here it would be a
+            // numeric scorer misbehaving, and turning that into a quiet 0 would skew the result.
             throw new RunFailedException(which + " failed for case " + index, e);
         }
         if (!Double.isFinite(score)) {
