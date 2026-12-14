@@ -2,3 +2,6 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 *.jar binary
+
+# Vendored JSON conformance tests: the exact bytes are the test, so git must never touch them.
+verdict4j-core/src/test/resources/jsontestsuite/** -text -diff

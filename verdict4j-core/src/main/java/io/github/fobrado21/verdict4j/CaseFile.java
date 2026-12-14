@@ -1,12 +1,9 @@
 package io.github.fobrado21.verdict4j;
 
-import com.fasterxml.jackson.core.JsonFactory;
-import com.fasterxml.jackson.core.JsonLocation;
-import com.fasterxml.jackson.core.JsonParser;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.JsonToken;
-import com.fasterxml.jackson.core.StreamReadFeature;
-import com.fasterxml.jackson.core.io.JsonEOFException;
+import io.github.fobrado21.verdict4j.JsonValue.JsonBoolean;
+import io.github.fobrado21.verdict4j.JsonValue.JsonNumber;
+import io.github.fobrado21.verdict4j.JsonValue.JsonObject;
+import io.github.fobrado21.verdict4j.JsonValue.JsonString;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -19,7 +16,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 /**
  * Reads cases from a JSON Lines file: UTF-8, one JSON object per line.
@@ -36,15 +32,6 @@ import java.util.regex.Pattern;
  * off.
  */
 public final class CaseFile {
-
-    private static final JsonFactory JSON = JsonFactory.builder()
-            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-            .disable(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
-            .build();
-
-    // Jackson sometimes names a position inside its message, as "[Source: ...; line: 1, column: 39]".
-    private static final Pattern JACKSON_LOCATION =
-            Pattern.compile("\\[Source: [^\\]]*?; line: \\d+, column: (\\d+)\\]");
 
     private CaseFile() {}
 
@@ -93,73 +80,68 @@ public final class CaseFile {
     }
 
     private static Case parse(String line, String source, int lineNumber) {
-        try (JsonParser parser = JSON.createParser(line)) {
-            if (parser.nextToken() != JsonToken.START_OBJECT) {
-                throw error(source, lineNumber, "each line must be one JSON object");
+        JsonValue value;
+        try {
+            value = Json.parse(line);
+        } catch (JsonException e) {
+            if (e.atEnd() && line.stripLeading().startsWith("{")) {
+                throw error(source, lineNumber,
+                        "the line ends before the JSON object does; each case must fit on one line");
             }
-            String id = null;
-            String input = null;
-            Map<String, String> expected = Map.of();
-            while (parser.nextToken() == JsonToken.FIELD_NAME) {
-                String key = parser.currentName();
-                JsonToken value = parser.nextToken();
-                switch (key) {
-                    case "id" -> id = string(parser, value, "id", source, lineNumber);
-                    case "input" -> input = string(parser, value, "input", source, lineNumber);
-                    case "expected" -> expected = expected(parser, value, source, lineNumber);
-                    default -> throw error(source, lineNumber,
-                            "unknown key \"" + key + "\"; a case has id, input and expected");
-                }
-            }
-            if (parser.nextToken() != null) {
-                throw error(source, lineNumber, "found more after the object; put one case per line");
-            }
-            if (id == null) {
-                throw error(source, lineNumber, "missing \"id\"");
-            }
-            if (id.isEmpty()) {
-                throw error(source, lineNumber, "\"id\" can't be empty");
-            }
-            if (input == null) {
-                throw error(source, lineNumber, "missing \"input\"");
-            }
-            return Case.of(id, input, expected);
-        } catch (JsonEOFException e) {
-            throw error(source, lineNumber, "the line ends before the JSON object does; each case must fit on one line");
-        } catch (JsonProcessingException e) {
-            JsonLocation location = e.getLocation();
-            String where = location == null ? "" : ", column " + location.getColumnNr();
-            String problem = JACKSON_LOCATION.matcher(e.getOriginalMessage()).replaceAll("column $1");
-            throw new IllegalArgumentException(source + " line " + lineNumber + where + ": " + problem, e);
-        } catch (IOException e) {
-            // Parsing from a String does no I/O, so this would be a bug.
-            throw new UncheckedIOException(e);
+            throw new IllegalArgumentException(
+                    source + " line " + lineNumber + ", column " + e.column() + ": " + e.getMessage(), e);
         }
+        if (!(value instanceof JsonObject object)) {
+            throw error(source, lineNumber, "each line must be one JSON object");
+        }
+
+        String id = null;
+        String input = null;
+        Map<String, String> expected = Map.of();
+        for (Map.Entry<String, JsonValue> member : object.members().entrySet()) {
+            switch (member.getKey()) {
+                case "id" -> id = string(member.getValue(), "id", source, lineNumber);
+                case "input" -> input = string(member.getValue(), "input", source, lineNumber);
+                case "expected" -> expected = expected(member.getValue(), source, lineNumber);
+                default -> throw error(source, lineNumber,
+                        "unknown key \"" + member.getKey() + "\"; a case has id, input and expected");
+            }
+        }
+        if (id == null) {
+            throw error(source, lineNumber, "missing \"id\"");
+        }
+        if (id.isEmpty()) {
+            throw error(source, lineNumber, "\"id\" can't be empty");
+        }
+        if (input == null) {
+            throw error(source, lineNumber, "missing \"input\"");
+        }
+        return Case.of(id, input, expected);
     }
 
-    private static String string(JsonParser parser, JsonToken value, String key, String source, int lineNumber)
-            throws IOException {
-        if (value != JsonToken.VALUE_STRING) {
+    private static String string(JsonValue value, String key, String source, int lineNumber) {
+        if (!(value instanceof JsonString string)) {
             throw error(source, lineNumber, "\"" + key + "\" must be a string");
         }
-        return parser.getText();
+        return string.value();
     }
 
-    private static Map<String, String> expected(JsonParser parser, JsonToken value, String source, int lineNumber)
-            throws IOException {
-        if (value != JsonToken.START_OBJECT) {
+    private static Map<String, String> expected(JsonValue value, String source, int lineNumber) {
+        if (!(value instanceof JsonObject object)) {
             throw error(source, lineNumber, "\"expected\" must be an object");
         }
         Map<String, String> expected = new LinkedHashMap<>();
-        while (parser.nextToken() == JsonToken.FIELD_NAME) {
-            String name = parser.currentName();
-            switch (parser.nextToken()) {
-                case VALUE_STRING, VALUE_NUMBER_INT, VALUE_NUMBER_FLOAT, VALUE_TRUE, VALUE_FALSE ->
-                        expected.put(name, parser.getText());
-                default -> throw error(source, lineNumber,
-                        "expected \"" + name + "\" must be a string, number or boolean");
+        object.members().forEach((name, member) -> {
+            if (member instanceof JsonString string) {
+                expected.put(name, string.value());
+            } else if (member instanceof JsonNumber number) {
+                expected.put(name, number.text());
+            } else if (member instanceof JsonBoolean bool) {
+                expected.put(name, String.valueOf(bool.value()));
+            } else {
+                throw error(source, lineNumber, "expected \"" + name + "\" must be a string, number or boolean");
             }
-        }
+        });
         return expected;
     }
 

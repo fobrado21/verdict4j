@@ -105,11 +105,9 @@ class CaseFileTest {
     }
 
     @Test
-    void keepsJacksonsLocationNoiseOutOfMessages() {
-        String message = failure("{\"id\": \"a\", \"input\": \"x\"]");
-
-        assertEquals("cases.jsonl line 1, column 25: Unexpected close marker ']': expected '}' "
-                + "(for Object starting at column 1)", message);
+    void reportsAWrongClosingBracket() {
+        assertEquals("cases.jsonl line 1, column 25: expected ',' or '}'",
+                failure("{\"id\": \"a\", \"input\": \"x\"]"));
     }
 
     // The usual mistake with JSON Lines: one case pretty-printed over several lines.
@@ -143,7 +141,7 @@ class CaseFileTest {
     void rejectsDeepNestingWithoutBlowingTheStack() {
         String deep = "[".repeat(100_000);
 
-        assertTrue(failure(deep).startsWith("cases.jsonl line 1"));
+        assertEquals("cases.jsonl line 1, column 513: nested deeper than 512 levels", failure(deep));
         assertTrue(failure("{\"id\": \"a\", \"input\": \"x\", \"expected\": {\"k\": " + deep).startsWith("cases.jsonl line 1"));
         assertTrue(failure("{\"id\": \"a\", \"input\": \"x\"} " + deep).startsWith("cases.jsonl line 1"));
     }
@@ -178,9 +176,8 @@ class CaseFileTest {
 
     @Test
     void rejectsTheSameKeyTwice() {
-        String message = failure("{\"id\": \"a\", \"id\": \"b\", \"input\": \"x\"}");
-
-        assertTrue(message.startsWith("cases.jsonl line 1, column ") && message.contains("id"), message);
+        assertEquals("cases.jsonl line 1, column 13: duplicate key \"id\"",
+                failure("{\"id\": \"a\", \"id\": \"b\", \"input\": \"x\"}"));
     }
 
     @Test
