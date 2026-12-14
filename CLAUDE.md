@@ -75,7 +75,8 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 | Build JDK | 25 | The current LTS. |
 | Bytecode target | **Java 17** (`maven.compiler.release=17`) | Many companies still run Java 17 or 21. A library that needs a newer Java cannot be used by them. Do not use APIs newer than 17 (no virtual threads). For parallel calls, use `java.net.http.HttpClient` async or an executor. |
 | Build tool | Maven 3.10.3, pinned by the Maven wrapper (`mvnw`, with a checksum) | The usual tool with Spring. Users need no install. |
-| CI | GitHub Actions, `./mvnw verify` on JDK 17 and 25 | 17 proves the code runs on the oldest Java we support; 25 is the release build. |
+| CI | GitHub Actions, `./mvnw verify` on JDK 17 and 25, plus JDK 17 with Jackson 2.17.3 | 17 proves the code runs on the oldest Java we support; 25 is the release build. The Jackson job proves the oldest Jackson we support. |
+| JSON | `jackson-core` 2.x, the streaming parser only, and core's only dependency. Core declares the newest version (`jackson.version`, now 2.23.1). The floor is **2.17.3**, what Spring Boot 3.3 managed, and CI tests it. | Strict, mature, with no dependencies and Java 8 bytecode. It is already in most users' projects: Spring Boot 3.5 manages 2.21.x, Boot 4.x still manages Jackson 2, and both official provider SDKs and LangChain4j depend on it. Rejected: `jackson-databind` (more than we need), Jackson 3 (a second Jackson for most users), Gson (lenient, and has a dependency), and our own parser (easy to get subtly wrong). |
 | License | Apache-2.0 | Common for Java libraries, and it includes a patent grant. |
 | Java package | `io.github.fobrado21.verdict4j` (also the `Automatic-Module-Name` of the core jar) | Matches the groupId. Every other module adds a suffix, e.g. `.fake` or `.openai`. Two jars must never share a package, because that breaks on the module path. |
 | Modules | `verdict4j-core`, plus `verdict4j-fake` (a published fake model that depends on core) | Someone can try verdict4j without an API key. |
@@ -88,10 +89,24 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 - A small-sample correction for the interval: see the statistics rules below.
 - Retries for failed model calls. Settle this before the first real provider. Today one failed call stops the comparison, so one timeout in 400 paid calls throws away the whole run. The official SDKs retry some errors on their own; check how when adding the provider.
 - The first provider: the Anthropic official Java SDK, or the OpenAI official Java SDK. The OpenAI SDK can also reach local models through OpenAI-compatible servers.
+- Where non-public code lives once the JUnit extension is its own module. Package-private (`RepeatedRuns`, `Scorer`) only works within core's package, so the shared code may need an `internal` package.
+- Relocating (shading) `jackson-core` into core. Not done: Maven's "nearest wins" rule is not a big enough problem for it (see the Jackson rule below). Reopen it if users report Jackson conflicts.
 
 ## Architecture rules
 
 - **The core stays light.** `verdict4j-core` has no Spring and no provider SDK. A library that brings large dependencies causes version conflicts in the user's project. Each dependency of the core needs a reason.
+- **Jackson stays hidden.**
+  - No Jackson type, exceptions included, appears in a public signature, so relocating or replacing it stays a build-only change.
+  - Use only APIs that exist in the floor version (2.17.3). For example, `currentName()` (2.10+), not `getCurrentName()`.
+  - **Maven's "nearest wins" rule:** in a plain Maven project with no BOM, core's `jackson-core` is closer than an SDK's, so it replaces the SDK's version. Even with core in test scope, it ends up on the compile classpath; this was checked with `anthropic-java` 3.21.0, where 2.19.4 became 2.23.1.
+    - This is why core declares the newest version. A newer core under an older databind works (a databind 2.19.4 round-trip on core 2.23.1 was checked). An older core under a newer databind breaks.
+    - Spring Boot users are not affected, because the BOM picks the version. Gradle keeps test dependencies out of production.
+- **Case files** are JSON Lines, read by `CaseFile.read(InputStream, source)`. Finding files on disk or on the classpath belongs to the JUnit extension.
+  - Format: one object per line, UTF-8 (a leading BOM and CRLF are fine), blank lines skipped.
+  - `id` (a required non-empty string, unique within the file) and `input` (a required string) come first. `expected` is an optional object whose values are strings, numbers or booleans, kept as the text written. "3.50" stays "3.50"; checks decide how to compare numbers.
+  - Strict on purpose: an unknown key, a key given twice, more than one object on a line, or invalid UTF-8 is an error that names the file and the line. A misspelt `expected` must never load silently.
+  - Widening later stays compatible. For example, `input` could also accept an object, or `expected` nested values, and old files stay valid.
+  - The id is the case's identity. Phase 3 pairs cases across branches by id, never by line position.
 - **Providers are separate modules** behind one small `Model` interface in the core, for example `verdict4j-anthropic` and `verdict4j-openai`. Use only official, documented SDKs and APIs.
   - The interface is `ModelResponse generate(ModelRequest)`, with one blocking call. A request holds a system prompt and one user message.
   - `ModelRequest` and `ModelResponse` are final classes built with `of(...)`, not records, so fields such as token counts can be added in Phase 2 without breaking providers already compiled against them.
