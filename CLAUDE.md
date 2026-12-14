@@ -99,6 +99,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | Open source | Yes, from the first commit | |
 
 **Open decisions (ask the owner):**
+- **"Not worse by more than X points"** for model switches (use case 2). "Can't tell yet" isn't "safe to switch": the sample's switch prints an interval from -10.0 to +2.5 points. The real question is a margin check, which the three verdicts can't answer. Don't build it before Phase 4.
 - A small-sample correction for the interval: see the statistics rules below.
 - Retries for failed model calls. Settle this before the first real provider. Today one failed call stops the comparison, so one timeout in 400 paid calls throws away the whole run. The official SDKs retry some errors on their own; check how when adding the provider.
 - The first provider: the Anthropic official Java SDK, or the OpenAI official Java SDK. The OpenAI SDK can also reach local models through OpenAI-compatible servers.
@@ -169,7 +170,8 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
   - `Experiment.of` refuses fewer than 10 cases and repeated ids **before any model is called**, because calls cost money.
   - The result (`ExperimentResult`) keeps the `Comparison` and, per case (`CaseResult`, carrying the `Case` and so its id), the passed runs on each side and the reason every failed run gave.
     - Both are final classes with package-private constructors, not records, so Phase 2 can add judge scores without breaking anyone.
-  - `summary()` prints plain ASCII text: the pass rates, the change and its interval, the verdict, up to 3 cases that got worse with their first reason, and a warning when every run failed on both sides.
+  - `summary()` prints plain ASCII text: the pass rates, the change and its interval, the verdict, and a warning when every run failed on both sides.
+    - Only under "worse", it also lists up to 3 cases that got worse, each with its first reason. At a high pass rate a case or two always loses a run, so under any other verdict that list would be noise.
   - `RepeatedRuns` and `Scorer` stay package-private engine parts behind it.
 - **Repeated runs** (`RepeatedRuns`, the engine behind `Experiment`):
   - Every case runs N times on each side, and the scores are averaged per case.
@@ -182,9 +184,11 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
   - It has no parent, imports `verdict4j-bom`, and uses its own JUnit (6.0.3), so it is also the first real check of the BOM and of the floor-compiled extension running on JUnit 6. It is not a reactor module: Maven 3 can't import a BOM from the same reactor.
   - It shows three comparisons on 40 cases: a prompt change and a JSON format fix (both "better"), and a model switch ("can't tell yet").
   - **Its stand-in models are seeded, so its verdicts are fixed.**
-    - The model switch (93% vs 91%) came out "can't tell yet" for 270 of 300 seed pairs and "worse" for 30. The first seeds tried (3 and 4) landed in the rare tail at -9 points.
+    - The model switch (93% vs 91%) came out "worse" about 1 time in 8: 113 of 900 seed pairs, split across small seeds (9.7%), seeds from one million (15.3%) and random 64-bit seeds (12.7%). The rates are flat within noise, so small seeds have no weakness.
+    - The first seeds tried (3 and 4, then 5/6 and 7/8) all came out "worse", which was luck.
     - Before changing the seeds, the fake model was checked: over 400 seed pairs it averaged 92.96% and 90.89%, with a median gap of -2.0 points.
-    - The seeds now used give the common outcome, and the test's comment says so.
+    - The seeds now used (9 and 10) give the common outcome, and the test's comment says so.
+  - The README numbers come from running the sample. Nothing checks them, so refresh them if the fake model or the summary changes.
 - **The JUnit extension** (`verdict4j-junit`, package `io.github.fobrado21.verdict4j.junit`):
   - Public surface: `@Cases("cases/x.jsonl")` on a method `(Case c, V version)`, plus one `@Baseline` and one `@Candidate` method returning the versions (static or not, no parameters). The extension class itself is package-private.
   - **How it works:** `@Cases` is meta-annotated with `@Test` and `@ExtendWith`. The extension's `InvocationInterceptor` skips JUnit's own call of the method and runs `Experiment`, calling the method once per case, run and version through `ReflectionSupport.invokeMethod`. That unwraps exceptions, so a failed check arrives as an `AssertionError`, and it works on package-private classes. Parameters are resolved as placeholder nulls for the skipped call.
@@ -244,7 +248,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | 6. History | Quality, cost and latency over time, on a static HTML dashboard. |
 
 **Before the first release:**
-- Set `verdict4j.version` in `samples/support-reply/pom.xml` to the released version.
+- Set `verdict4j.version` in `samples/support-reply/pom.xml` to the released version, then refresh the numbers in both READMEs from a run of the sample.
 - Add a build check that `verdict4j-bom` has the project's version and lists every published module. It has no parent and the reactor never uses it, so nothing catches drift today.
 - The BOM inherits no signing or publishing configuration from the parent, so give it its own.
 - Sources and Javadoc jars, signing, and Central Portal publishing. Leave `internal` packages out of the Javadoc.

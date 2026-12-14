@@ -21,7 +21,7 @@ Write your cases, one JSON object per line, in `src/test/resources/cases/support
 {"id": "order-2", "input": "Has order 4102 shipped yet?", "expected": {"orderNumber": "4102"}}
 ```
 
-At least 10 cases; 40 or more gives a sharper answer.
+At least 10 cases; 40 or more gives a sharper answer. With few cases the 95% runs a little loose: with no real change, a "better" or "worse" verdict comes up about 1 time in 10 with 10 cases, and about 1 time in 16 with 40.
 
 Then a test. `@Baseline` returns what you have today, `@Candidate` the change, and the `@Cases` method checks one answer:
 

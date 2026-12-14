@@ -55,8 +55,8 @@ public final class ExperimentResult {
      * verdict    better
      * </pre>
      *
-     * <p>When cases got worse, the ones that lost the most runs follow, each with the reason its
-     * first failed run gave.
+     * <p>When the verdict is "worse", the cases that lost the most runs follow, each with the reason
+     * its first failed run gave.
      */
     public String summary() {
         StringBuilder text = new StringBuilder();
@@ -69,7 +69,9 @@ public final class ExperimentResult {
                 + points(interval.lower()) + " to " + points(interval.upper()));
         text.append(String.format(Locale.ROOT, "%-10s %s", "verdict", verdict(comparison.verdict())));
 
-        List<CaseResult> worse = cases.stream()
+        // Only under "worse": at a high pass rate a case or two always loses a run, and under any
+        // other verdict listing them would be noise.
+        List<CaseResult> worse = comparison.verdict() != Verdict.WORSE ? List.of() : cases.stream()
                 .filter(c -> c.candidatePassed() < c.baselinePassed())
                 .sorted(Comparator.comparingInt((CaseResult c) -> c.candidatePassed() - c.baselinePassed()))
                 .toList();

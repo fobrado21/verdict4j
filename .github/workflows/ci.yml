@@ -30,7 +30,15 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-          cache: maven
+      # Falls back to the closest earlier cache when a POM changes, instead of starting empty and
+      # downloading everything from Maven Central at once, which gets rate limited (HTTP 429).
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ matrix.junit }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ matrix.junit }}-
+            maven-
       - run: ./mvnw -B -ntp install -Djunit.version=${{ matrix.junit }}
       # The sample is built like any outside project: no parent, the BOM, its own JUnit (6.0.3).
       - run: ./mvnw -B -ntp -f samples/support-reply/pom.xml verify

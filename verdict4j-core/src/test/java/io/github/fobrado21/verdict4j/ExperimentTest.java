@@ -159,6 +159,24 @@ class ExperimentTest {
                            and 1 more"""), summary);
     }
 
+    // At a high pass rate a case or two always loses a run. Under "better" that's noise, and listing
+    // it would read like a contradiction.
+    @Test
+    void theSummaryListsCasesThatGotWorseOnlyWhenTheVerdictIsWorse() {
+        ExperimentResult result = Experiment.of(CASES).withRuns(2).compare("old", "new", (c, version) -> {
+            int i = index(c);
+            if (version.equals("old") && i >= 5) {
+                throw new AssertionError("the old version fails most cases");
+            }
+            if (version.equals("new") && i == 0) {
+                throw new AssertionError("the new version fails this one");
+            }
+        });
+
+        assertEquals(Verdict.BETTER, result.comparison().verdict());
+        assertTrue(result.summary().endsWith("verdict    better"), result.summary());
+    }
+
     @Test
     void theSummaryWarnsWhenEveryRunFailed() {
         ExperimentResult result = Experiment.of(CASES).withRuns(1).compare("old", "new", (c, version) -> {
