@@ -77,7 +77,8 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 | Build tool | Maven 3.10.3, pinned by the Maven wrapper (`mvnw`, with a checksum) | The usual tool with Spring. Users need no install. |
 | CI | GitHub Actions, `./mvnw verify` on JDK 17 and 25 | 17 proves the code runs on the oldest Java we support; 25 is the release build. |
 | License | Apache-2.0 | Common for Java libraries, and it includes a patent grant. |
-| Java package | `io.github.fobrado21.verdict4j` (also the `Automatic-Module-Name` of the core jar) | Matches the groupId. Provider modules add a suffix, e.g. `.openai`. |
+| Java package | `io.github.fobrado21.verdict4j` (also the `Automatic-Module-Name` of the core jar) | Matches the groupId. Every other module adds a suffix, e.g. `.fake` or `.openai`. Two jars must never share a package, because that breaks on the module path. |
+| Modules | `verdict4j-core`, plus `verdict4j-fake` (a published fake model that depends on core) | Someone can try verdict4j without an API key. |
 | Test framework (for users) | JUnit Jupiter (JUnit 5 and 6) | What Java teams use. |
 | Hosting | None. $0 | It is a library: Maven Central, docs on GitHub Pages, runs in the user's own CI. |
 | Maven groupId | `io.github.fobrado21` | Free, and verified through GitHub. Change it only if a domain is bought. |
@@ -86,7 +87,6 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 **Open decisions (ask the owner):**
 - A small-sample correction for the interval: see the statistics rules below.
 - Retries for failed model calls. Settle this before the first real provider. Today one failed call stops the comparison, so one timeout in 400 paid calls throws away the whole run. The official SDKs retry some errors on their own; check how when adding the provider.
-- Where the fake model lives once the sample project needs it, since it can't see core's test sources: a test-jar, a small published module, or a copy in the sample.
 - The first provider: the Anthropic official Java SDK, or the OpenAI official Java SDK. The OpenAI SDK can also reach local models through OpenAI-compatible servers.
 
 ## Architecture rules
@@ -96,11 +96,13 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
   - The interface is `ModelResponse generate(ModelRequest)`, with one blocking call. A request holds a system prompt and one user message.
   - `ModelRequest` and `ModelResponse` are final classes built with `of(...)`, not records, so fields such as token counts can be added in Phase 2 without breaking providers already compiled against them.
   - Implementations must be thread-safe.
-- **A fake model** (`FakeModel`, in core's test sources) gives answers with controlled noise. All unit tests use it, and no unit test calls the network.
+- **No unit test calls the network.**
+- **A fake model** gives answers with controlled noise. It is `FakeModel` in the published module `verdict4j-fake` (package `io.github.fobrado21.verdict4j.fake`), so users can try verdict4j without an API key.
   - Each request has a pass rate, which plays the part of case difficulty.
   - An answer depends only on the seed, the request and how many times that request was asked, never on call order.
-  - The baseline and candidate get different seeds, so their run noise is independent, and the same pass-rate function, so they share difficulty. If they shared noise, a no-change comparison would almost never call a winner.
-  - It uses no package-private core code, so it can move out later.
+  - The baseline and candidate get different seeds, so their run noise is independent, and the same pass-rate function, so they share difficulty. One fake given two system prompts also gets independent noise. If the sides shared noise, a no-change comparison would almost never call a winner.
+  - The public surface is only the `of(...)` factories and `generate`, because the module is published and that surface is a commitment. A golden test pins the answers for one seed, since examples will print them.
+  - The fake depends on core, so **core's own tests must not use it**: Maven rejects a dependency cycle even in test scope. Core tests use lambdas (`Model` and `Scorer` are functional interfaces) and seeded `java.util.Random` noise. The fake is tested and calibrated in its own module, through public API only.
 - **Repeated runs** (`RepeatedRuns`, package-private until the JUnit extension shows what users call):
   - Every case runs N times on each side, and the scores are averaged per case.
   - Runs alternate baseline, candidate, baseline, …, so drift during a session hits both sides alike.
@@ -135,7 +137,10 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
   - The calibration tests:
     - The no-change and coverage tests use 200 cases, where 5% should hold. Their bands are about ±3 standard errors and were set before the results were seen. Every simulation gets its own bootstrap seed; one shared seed would give every dataset the same resampling plan.
     - On five master seeds, every check stayed in its band. Coverage was 93.8–95.6%. Big changes were called in the right direction at least 98.1% of the time, and never in the wrong direction.
-    - Two of the tests run the whole pipeline: the fake model, then `RepeatedRuns`, then the bootstrap. On five master seeds, with no change at 200 cases, the rate was 4.9–5.9% with even tails. A big gain at 40 cases was called better at least 99.5% of the time and never worse.
+    - Longer paths are calibrated too, on five master seeds each:
+      - Seeded scorers, then `RepeatedRuns`, then the bootstrap (in core). With no change at 200 cases: 4.4–5.8%.
+      - The fake model, then averaged runs, then the bootstrap (in `verdict4j-fake`). Two fakes with no change: 5.0–5.8%. One fake with two prompts: 5.3–6.0%.
+      - On every path, a big gain at 40 cases was called better at least 99.4% of the time and never worse.
 - **The public API stays small.** Everything not meant for users is package-private or in an `internal` package.
 
 ## Phases

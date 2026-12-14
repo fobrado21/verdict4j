@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
@@ -21,21 +22,23 @@ class RepeatedRunsTest {
 
     @Test
     void runsEveryCaseTheGivenNumberOfTimesOnEachSide() {
-        FakeModel baseline = new FakeModel(1, request -> 0.5);
-        FakeModel candidate = new FakeModel(2, request -> 0.5);
+        Map<String, Integer> baselineRuns = new HashMap<>();
+        Map<String, Integer> candidateRuns = new HashMap<>();
 
-        new RepeatedRuns(5).score(CASES, scorer(baseline), scorer(candidate));
+        new RepeatedRuns(5).score(CASES,
+                input -> baselineRuns.merge(input, 1, Integer::sum),
+                input -> candidateRuns.merge(input, 1, Integer::sum));
 
-        assertEquals(CASES.size() * 5, baseline.calls());
-        assertEquals(CASES.size() * 5, candidate.calls());
+        assertEquals(CASES.size(), baselineRuns.size());
+        assertEquals(CASES.size(), candidateRuns.size());
+        assertTrue(baselineRuns.values().stream().allMatch(runs -> runs == 5), baselineRuns.toString());
+        assertTrue(candidateRuns.values().stream().allMatch(runs -> runs == 5), candidateRuns.toString());
     }
 
-    // The echo model answers with the case's own input, so score i must land at position i.
+    // Each case scores its own index, so score i must land at position i.
     @Test
     void keepsEachScoreWithItsCase() {
-        Scorer<String> echo = input -> Double.parseDouble(FakeModel.echo().generate(ModelRequest.of("", input)).text());
-
-        PairedScores scores = new RepeatedRuns(3).score(CASES, echo, echo);
+        PairedScores scores = new RepeatedRuns(3).score(CASES, Double::parseDouble, Double::parseDouble);
 
         double[] expected = IntStream.range(0, CASES.size()).asDoubleStream().toArray();
         assertArrayEquals(expected, scores.baseline());
@@ -100,12 +103,18 @@ class RepeatedRunsTest {
 
     @Test
     void aClearGainIsCalledBetter() {
-        var difficulty = FakeModel.passRateByInput(0.4, 0.7);
-        FakeModel baseline = new FakeModel(10, difficulty);
-        FakeModel candidate = new FakeModel(11, request -> difficulty.applyAsDouble(request) + 0.3);
-        List<String> cases = IntStream.range(0, 40).mapToObj(i -> "question " + i).toList();
+        Random random = new Random(10);
+        double[] passRate = new double[40];
+        for (int i = 0; i < passRate.length; i++) {
+            passRate[i] = 0.4 + 0.3 * random.nextDouble();
+        }
+        Random baselineNoise = new Random(11);
+        Random candidateNoise = new Random(12);
+        List<Integer> cases = IntStream.range(0, passRate.length).boxed().toList();
 
-        Comparison result = new RepeatedRuns(5).compare(cases, scorer(baseline), scorer(candidate));
+        Comparison result = new RepeatedRuns(5).compare(cases,
+                i -> baselineNoise.nextDouble() < passRate[i] ? 1 : 0,
+                i -> candidateNoise.nextDouble() < passRate[i] + 0.3 ? 1 : 0);
 
         assertEquals(Verdict.BETTER, result.verdict(), result.toString());
         assertEquals(40, result.cases());
@@ -131,9 +140,5 @@ class RepeatedRunsTest {
         PairedScores scores = new RepeatedRuns(3).score(List.of(), input -> 1, input -> 1);
 
         assertTrue(scores.baseline().length == 0 && scores.candidate().length == 0);
-    }
-
-    static Scorer<String> scorer(Model model) {
-        return input -> FakeModel.RIGHT.equals(model.generate(ModelRequest.of("", input)).text()) ? 1 : 0;
     }
 }

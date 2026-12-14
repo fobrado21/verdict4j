@@ -1,23 +1,43 @@
-package io.github.fobrado21.verdict4j;
+package io.github.fobrado21.verdict4j.fake;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.fobrado21.verdict4j.Model;
+import io.github.fobrado21.verdict4j.ModelRequest;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class FakeModelTest {
 
+    // Pinned so CI on every JDK proves a seed gives the same answers. Examples and their printed
+    // output depend on this; changing it needs a deliberate decision.
+    @Test
+    void aFixedSeedGivesTheSameAnswersEverywhere() {
+        FakeModel model = FakeModel.of(42, 0.5);
+
+        List<String> replies = new ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            replies.add(reply(model, "question " + (i % 4)));
+        }
+
+        assertEquals(GOLDEN, replies);
+    }
+
+    private static final List<String> GOLDEN = List.of(
+            "wrong", "wrong", "wrong", "right", "wrong", "wrong",
+            "wrong", "right", "wrong", "wrong", "wrong", "wrong");
+
     @Test
     void passesAboutAsOftenAsConfigured() {
-        FakeModel model = new FakeModel(1, request -> 0.7);
+        FakeModel model = FakeModel.of(1, 0.7);
 
         int right = 0;
         for (int i = 0; i < 20_000; i++) {
-            right += isRight(model, "input " + (i % 500)) ? 1 : 0;
+            right += FakeModel.RIGHT.equals(reply(model, "input " + (i % 500))) ? 1 : 0;
         }
 
         // The standard error at 20,000 calls is about 0.003.
@@ -27,17 +47,17 @@ class FakeModelTest {
 
     @Test
     void theSameSeedGivesTheSameAnswers() {
-        assertEquals(answers(new FakeModel(5, request -> 0.5)), answers(new FakeModel(5, request -> 0.5)));
+        assertEquals(answers(FakeModel.of(5, 0.5)), answers(FakeModel.of(5, 0.5)));
     }
 
     @Test
     void differentSeedsGiveDifferentAnswers() {
-        assertNotEquals(answers(new FakeModel(5, request -> 0.5)), answers(new FakeModel(6, request -> 0.5)));
+        assertNotEquals(answers(FakeModel.of(5, 0.5)), answers(FakeModel.of(6, 0.5)));
     }
 
     @Test
     void askingTheSameThingAgainCanGiveADifferentAnswer() {
-        FakeModel model = new FakeModel(2, request -> 0.5);
+        FakeModel model = FakeModel.of(2, 0.5);
 
         List<String> replies = new ArrayList<>();
         for (int i = 0; i < 50; i++) {
@@ -50,7 +70,7 @@ class FakeModelTest {
     // A prompt change is one model with two system prompts; their run noise must not be shared.
     @Test
     void twoSystemPromptsGetDifferentAnswersFromTheSameModel() {
-        FakeModel model = new FakeModel(9, request -> 0.5);
+        FakeModel model = FakeModel.of(9, 0.5);
 
         List<String> before = new ArrayList<>();
         List<String> after = new ArrayList<>();
@@ -64,8 +84,8 @@ class FakeModelTest {
 
     @Test
     void answersDoNotDependOnTheOrderOfCalls() {
-        FakeModel forward = new FakeModel(3, request -> 0.5);
-        FakeModel backward = new FakeModel(3, request -> 0.5);
+        FakeModel forward = FakeModel.of(3, 0.5);
+        FakeModel backward = FakeModel.of(3, 0.5);
 
         List<String> forwardA = new ArrayList<>();
         List<String> backwardA = new ArrayList<>();
@@ -81,8 +101,8 @@ class FakeModelTest {
 
     @Test
     void passRatesOfZeroAndOneAreExact() {
-        FakeModel never = new FakeModel(4, request -> 0.0);
-        FakeModel always = new FakeModel(4, request -> 1.0);
+        FakeModel never = FakeModel.of(4, 0.0);
+        FakeModel always = FakeModel.of(4, 1.0);
 
         for (int i = 0; i < 1_000; i++) {
             assertEquals(FakeModel.WRONG, reply(never, "q" + i));
@@ -91,25 +111,30 @@ class FakeModelTest {
     }
 
     @Test
+    void usesYourOwnAnswers() {
+        FakeModel always = FakeModel.of(1, request -> 1.0,
+                request -> "Order " + request.userMessage() + " ships today.", request -> "No idea.");
+        FakeModel never = FakeModel.of(1, request -> 0.0,
+                request -> "Order " + request.userMessage() + " ships today.", request -> "No idea.");
+
+        assertEquals("Order 1234 ships today.", reply(always, "1234"));
+        assertEquals("No idea.", reply(never, "1234"));
+    }
+
+    @Test
     void passRateByInputIsStableAndInRange() {
         var rate = FakeModel.passRateByInput(0.3, 0.9);
 
         for (int i = 0; i < 1_000; i++) {
-            ModelRequest request = ModelRequest.of("", "case " + i);
-            double value = rate.applyAsDouble(request);
+            double value = rate.applyAsDouble(ModelRequest.of("", "case " + i));
             assertTrue(value >= 0.3 && value < 0.9, "got " + value);
-            assertEquals(value, rate.applyAsDouble(ModelRequest.of("", "case " + i)));
+            assertEquals(value, rate.applyAsDouble(ModelRequest.of("other prompt", "case " + i)));
         }
     }
 
     @Test
-    void echoRepliesWithTheUserMessage() {
-        assertEquals("order 1234", reply(FakeModel.echo(), "order 1234"));
-    }
-
-    @Test
     void countsCalls() {
-        FakeModel model = new FakeModel(1, request -> 0.5);
+        FakeModel model = FakeModel.of(1, 0.5);
 
         for (int i = 0; i < 7; i++) {
             reply(model, "x");
@@ -120,9 +145,10 @@ class FakeModelTest {
 
     @Test
     void refusesPassRatesOutsideZeroToOne() {
-        FakeModel model = new FakeModel(1, request -> 1.2);
-
-        assertThrows(IllegalStateException.class, () -> reply(model, "x"));
+        assertThrows(IllegalArgumentException.class, () -> FakeModel.of(1, 1.2));
+        assertThrows(IllegalArgumentException.class, () -> FakeModel.of(1, Double.NaN));
+        FakeModel badFunction = FakeModel.of(1, request -> -0.1);
+        assertThrows(IllegalArgumentException.class, () -> reply(badFunction, "x"));
     }
 
     private static List<String> answers(FakeModel model) {
@@ -131,10 +157,6 @@ class FakeModelTest {
             replies.add(reply(model, "question " + (i % 10)));
         }
         return replies;
-    }
-
-    private static boolean isRight(FakeModel model, String input) {
-        return FakeModel.RIGHT.equals(reply(model, input));
     }
 
     private static String reply(Model model, String input) {

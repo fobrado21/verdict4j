@@ -29,6 +29,7 @@
 
   <modules>
     <module>verdict4j-core</module>
+    <module>verdict4j-fake</module>
   </modules>
 
   <properties>

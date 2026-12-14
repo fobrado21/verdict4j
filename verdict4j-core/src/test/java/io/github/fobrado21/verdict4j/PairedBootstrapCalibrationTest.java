@@ -76,29 +76,31 @@ class PairedBootstrapCalibrationTest {
     }
 
     @Test
-    void withNoChangeTheWholePipelineCallsAWinnerAboutFivePercentOfTheTime() {
-        Tally tally = simulate(7, random -> throughTheFakeModel(random, 200, 0.30, 0.95, 0.0), 0.0);
+    void withNoChangeTheRunnerAndBootstrapCallAWinnerAboutFivePercentOfTheTime() {
+        Tally tally = simulate(7, random -> throughTheRunner(random, 200, 0.30, 0.95, 0.0), 0.0);
         assertFalseAlarmRates(tally);
     }
 
     @Test
-    void aBigImprovementThroughTheWholePipelineIsCalledBetterNearlyAlways() {
-        Tally tally = simulate(8, random -> throughTheFakeModel(random, 40, 0.50, 0.75, 0.20), 0.20);
+    void aBigImprovementThroughTheRunnerIsCalledBetterNearlyAlways() {
+        Tally tally = simulate(8, random -> throughTheRunner(random, 40, 0.50, 0.75, 0.20), 0.20);
         assertTrue(tally.rate(tally.better()) >= 0.97, "called better " + tally.rate(tally.better()));
         assertEquals(0, tally.worse(), "called worse");
     }
 
-    // Case difficulty comes from the input, so both sides share it. Run noise comes from each
-    // model's own seed, so it's independent between the sides.
-    private static Simulation.Dataset throughTheFakeModel(
+    // Each case gets a pass rate that both sides share. Each side gets its own noise.
+    private static Simulation.Dataset throughTheRunner(
             Random random, int cases, double minRate, double maxRate, double shift) {
-        long batch = random.nextLong();
-        List<String> inputs = IntStream.range(0, cases).mapToObj(i -> batch + "/" + i).toList();
-        var difficulty = FakeModel.passRateByInput(minRate, maxRate);
-        FakeModel baseline = new FakeModel(random.nextLong(), difficulty);
-        FakeModel candidate = new FakeModel(random.nextLong(), request -> difficulty.applyAsDouble(request) + shift);
-        PairedScores scores = new RepeatedRuns(5)
-                .score(inputs, RepeatedRunsTest.scorer(baseline), RepeatedRunsTest.scorer(candidate));
+        double[] passRate = new double[cases];
+        for (int i = 0; i < cases; i++) {
+            passRate[i] = minRate + (maxRate - minRate) * random.nextDouble();
+        }
+        Random baselineNoise = new Random(random.nextLong());
+        Random candidateNoise = new Random(random.nextLong());
+        List<Integer> indexes = IntStream.range(0, cases).boxed().toList();
+        PairedScores scores = new RepeatedRuns(5).score(indexes,
+                i -> baselineNoise.nextDouble() < passRate[i] ? 1 : 0,
+                i -> candidateNoise.nextDouble() < passRate[i] + shift ? 1 : 0);
         return new Simulation.Dataset(scores.baseline(), scores.candidate());
     }
 
