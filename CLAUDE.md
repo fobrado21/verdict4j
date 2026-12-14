@@ -178,6 +178,13 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
   - **A run that couldn't happen stops the whole comparison** (`RunFailedException`). Examples are a failed model call or a mistake in a check. Such a run is never scored 0 and never dropped from one side only; either would bias the result. Retries are an open option.
   - **A failed check scores 0.** `RepeatedRuns.passFail` gives 1 if the body finishes and 0 at the first `AssertionError`, from our checks, AssertJ, JUnit or a Java `assert` (Surefire turns those on), and keeps its message. One body is one metric: the first failed check ends the run.
   - Outside `passFail`, an `AssertionError` from a scorer stops the comparison like any other exception, so a numeric score (such as a future 1–5 judge) never quietly becomes 0.
+- **The sample project** (`samples/support-reply`) is built like an outside project, and CI builds it after `./mvnw install`.
+  - It has no parent, imports `verdict4j-bom`, and uses its own JUnit (6.0.3), so it is also the first real check of the BOM and of the floor-compiled extension running on JUnit 6. It is not a reactor module: Maven 3 can't import a BOM from the same reactor.
+  - It shows three comparisons on 40 cases: a prompt change and a JSON format fix (both "better"), and a model switch ("can't tell yet").
+  - **Its stand-in models are seeded, so its verdicts are fixed.**
+    - The model switch (93% vs 91%) came out "can't tell yet" for 270 of 300 seed pairs and "worse" for 30. The first seeds tried (3 and 4) landed in the rare tail at -9 points.
+    - Before changing the seeds, the fake model was checked: over 400 seed pairs it averaged 92.96% and 90.89%, with a median gap of -2.0 points.
+    - The seeds now used give the common outcome, and the test's comment says so.
 - **The JUnit extension** (`verdict4j-junit`, package `io.github.fobrado21.verdict4j.junit`):
   - Public surface: `@Cases("cases/x.jsonl")` on a method `(Case c, V version)`, plus one `@Baseline` and one `@Candidate` method returning the versions (static or not, no parameters). The extension class itself is package-private.
   - **How it works:** `@Cases` is meta-annotated with `@Test` and `@ExtendWith`. The extension's `InvocationInterceptor` skips JUnit's own call of the method and runs `Experiment`, calling the method once per case, run and version through `ReflectionSupport.invokeMethod`. That unwraps exceptions, so a failed check arrives as an `AssertionError`, and it works on package-private classes. Parameters are resolved as placeholder nulls for the skipped call.
@@ -237,9 +244,14 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | 6. History | Quality, cost and latency over time, on a static HTML dashboard. |
 
 **Before the first release:**
+- Set `verdict4j.version` in `samples/support-reply/pom.xml` to the released version.
 - Add a build check that `verdict4j-bom` has the project's version and lists every published module. It has no parent and the reactor never uses it, so nothing catches drift today.
 - The BOM inherits no signing or publishing configuration from the parent, so give it its own.
 - Sources and Javadoc jars, signing, and Central Portal publishing. Leave `internal` packages out of the Javadoc.
+
+**Where Phase 1 stands:**
+- Done: case files, repeated runs, exact checks, the paired bootstrap and verdict, the console summary, the JUnit extension, the fake model, the sample project, and a README with a quick start.
+- Left: one real provider, a Markdown report, and the release setup above.
 
 **Phase 1 is done when:**
 - `./mvnw verify` passes on a clean machine with JDK 25.
