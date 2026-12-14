@@ -90,7 +90,7 @@ class PairedBootstrapCalibrationTest {
 
     // Case difficulty comes from the input, so both sides share it. Run noise comes from each
     // model's own seed, so it's independent between the sides.
-    static Simulation.Dataset throughTheFakeModel(
+    private static Simulation.Dataset throughTheFakeModel(
             Random random, int cases, double minRate, double maxRate, double shift) {
         long batch = random.nextLong();
         List<String> inputs = IntStream.range(0, cases).mapToObj(i -> batch + "/" + i).toList();

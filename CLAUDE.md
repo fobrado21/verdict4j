@@ -85,6 +85,7 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 
 **Open decisions (ask the owner):**
 - A small-sample correction for the interval: see the statistics rules below.
+- Retries for failed model calls. Settle this before the first real provider. Today one failed call stops the comparison, so one timeout in 400 paid calls throws away the whole run. The official SDKs retry some errors on their own; check how when adding the provider.
 - Where the fake model lives once the sample project needs it, since it can't see core's test sources: a test-jar, a small published module, or a copy in the sample.
 - The first provider: the Anthropic official Java SDK, or the OpenAI official Java SDK. The OpenAI SDK can also reach local models through OpenAI-compatible servers.
 

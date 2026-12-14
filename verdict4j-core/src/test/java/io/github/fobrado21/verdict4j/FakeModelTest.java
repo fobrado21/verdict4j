@@ -47,6 +47,21 @@ class FakeModelTest {
         assertTrue(replies.contains(FakeModel.RIGHT) && replies.contains(FakeModel.WRONG), replies.toString());
     }
 
+    // A prompt change is one model with two system prompts; their run noise must not be shared.
+    @Test
+    void twoSystemPromptsGetDifferentAnswersFromTheSameModel() {
+        FakeModel model = new FakeModel(9, request -> 0.5);
+
+        List<String> before = new ArrayList<>();
+        List<String> after = new ArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            before.add(model.generate(ModelRequest.of("Old prompt.", "question " + i)).text());
+            after.add(model.generate(ModelRequest.of("New prompt.", "question " + i)).text());
+        }
+
+        assertNotEquals(before, after);
+    }
+
     @Test
     void answersDoNotDependOnTheOrderOfCalls() {
         FakeModel forward = new FakeModel(3, request -> 0.5);
