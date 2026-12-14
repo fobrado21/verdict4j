@@ -1,0 +1,19 @@
+target/
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets and local settings, never commit these
+.env
+.env.*
+.claude/settings.local.json
