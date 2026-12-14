@@ -104,6 +104,14 @@ class CaseFileTest {
         assertTrue(message.startsWith("cases.jsonl line 2, column "), message);
     }
 
+    @Test
+    void keepsJacksonsLocationNoiseOutOfMessages() {
+        String message = failure("{\"id\": \"a\", \"input\": \"x\"]");
+
+        assertEquals("cases.jsonl line 1, column 25: Unexpected close marker ']': expected '}' "
+                + "(for Object starting at column 1)", message);
+    }
+
     // The usual mistake with JSON Lines: one case pretty-printed over several lines.
     @Test
     void explainsThatACaseMustFitOnOneLine() {

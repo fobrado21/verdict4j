@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 /**
  * Reads cases from a JSON Lines file: UTF-8, one JSON object per line.
@@ -38,7 +39,12 @@ public final class CaseFile {
 
     private static final JsonFactory JSON = JsonFactory.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .disable(StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION)
             .build();
+
+    // Jackson sometimes names a position inside its message, as "[Source: ...; line: 1, column: 39]".
+    private static final Pattern JACKSON_LOCATION =
+            Pattern.compile("\\[Source: [^\\]]*?; line: \\d+, column: (\\d+)\\]");
 
     private CaseFile() {}
 
@@ -123,8 +129,8 @@ public final class CaseFile {
         } catch (JsonProcessingException e) {
             JsonLocation location = e.getLocation();
             String where = location == null ? "" : ", column " + location.getColumnNr();
-            throw new IllegalArgumentException(
-                    source + " line " + lineNumber + where + ": " + e.getOriginalMessage(), e);
+            String problem = JACKSON_LOCATION.matcher(e.getOriginalMessage()).replaceAll("column $1");
+            throw new IllegalArgumentException(source + " line " + lineNumber + where + ": " + problem, e);
         } catch (IOException e) {
             // Parsing from a String does no I/O, so this would be a bug.
             throw new UncheckedIOException(e);

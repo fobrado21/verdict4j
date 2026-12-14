@@ -89,8 +89,11 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 - A small-sample correction for the interval: see the statistics rules below.
 - Retries for failed model calls. Settle this before the first real provider. Today one failed call stops the comparison, so one timeout in 400 paid calls throws away the whole run. The official SDKs retry some errors on their own; check how when adding the provider.
 - The first provider: the Anthropic official Java SDK, or the OpenAI official Java SDK. The OpenAI SDK can also reach local models through OpenAI-compatible servers.
-- Where non-public code lives once the JUnit extension is its own module. Package-private (`RepeatedRuns`, `Scorer`) only works within core's package, so the shared code may need an `internal` package.
-- Relocating (shading) `jackson-core` into core. Not done: Maven's "nearest wins" rule is not a big enough problem for it (see the Jackson rule below). Reopen it if users report Jackson conflicts.
+- Where non-public code lives once the JUnit extension is its own module. Package-private (`RepeatedRuns`, `Scorer`) only works within core's package, so the shared code may need an `internal` package. Decide at the same time whether `CaseFile` stays public: the design sketch has users write `@Cases`, not call a loader.
+- **Relocating (shading) `jackson-core` into core.** Settle this before the first provider module, which puts core and an SDK together. See the Jackson rule below.
+  - For: users' Jackson is never touched.
+  - Against: +600 KB, a shade setup, and we must release for every `jackson-core` security fix.
+  - Not relocating means every release keeps `jackson.version` at or above what the SDKs ship.
 
 ## Architecture rules
 
@@ -98,14 +101,23 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 - **Jackson stays hidden.**
   - No Jackson type, exceptions included, appears in a public signature, so relocating or replacing it stays a build-only change.
   - Use only APIs that exist in the floor version (2.17.3). For example, `currentName()` (2.10+), not `getCurrentName()`.
-  - **Maven's "nearest wins" rule:** in a plain Maven project with no BOM, core's `jackson-core` is closer than an SDK's, so it replaces the SDK's version. Even with core in test scope, it ends up on the compile classpath; this was checked with `anthropic-java` 3.21.0, where 2.19.4 became 2.23.1.
-    - This is why core declares the newest version. A newer core under an older databind works (a databind 2.19.4 round-trip on core 2.23.1 was checked). An older core under a newer databind breaks.
+  - **Maven's "nearest wins" rule:** in a plain Maven project with no BOM, core's `jackson-core` is closer than an SDK's, so it replaces the SDK's version. Even with core in test scope, it ends up on the compile classpath; this was checked with `anthropic-java` 3.21.0, where the shipped `jackson-core` moved from 2.19.4 to 2.23.1, under databind 2.19.4.
+    - Jackson itself only recommends keeping versions consistent through `jackson-bom`; it promises nothing about mixing them.
+    - One check passed: a databind 2.19.4 round-trip on core 2.23.1.
+    - An older core under a newer databind is the riskier direction (untested). So core declares the newest version, and every release must keep `jackson.version` at or above what the provider SDKs ship.
     - Spring Boot users are not affected, because the BOM picks the version. Gradle keeps test dependencies out of production.
+  - **The floor (2.17.3) is a judgment.** Every Spring Boot 3.x line is past open-source support, so it was chosen to cover Boot 3.3 and later.
+    - Measured: core's tests also pass on 2.15.4 and 2.14.3 (Boot 3.0–3.2), except that one error message reports a column one higher.
+    - Jackson's built-in nesting limit (`StreamReadConstraints`) arrived in 2.15. If the floor ever goes below that, the "valid JSON" check must cap the depth itself.
 - **Case files** are JSON Lines, read by `CaseFile.read(InputStream, source)`. Finding files on disk or on the classpath belongs to the JUnit extension.
   - Format: one object per line, UTF-8 (a leading BOM and CRLF are fine), blank lines skipped.
-  - `id` (a required non-empty string, unique within the file) and `input` (a required string) come first. `expected` is an optional object whose values are strings, numbers or booleans, kept as the text written. "3.50" stays "3.50"; checks decide how to compare numbers.
-  - Strict on purpose: an unknown key, a key given twice, more than one object on a line, or invalid UTF-8 is an error that names the file and the line. A misspelt `expected` must never load silently.
-  - Widening later stays compatible. For example, `input` could also accept an object, or `expected` nested values, and old files stay valid.
+  - Keys, in any order:
+    - `id`: a required non-empty string, unique within the file.
+    - `input`: a required string.
+    - `expected`: an optional object whose values are strings, numbers or booleans.
+  - Expected values are kept as the text written: "3.50" stays "3.50", and checks decide how to compare numbers. So `3` and `"3"` load as the same value, and so do `true` and `"true"`.
+  - Strict on purpose: an unknown key, a key given twice, more than one object on a line, or invalid UTF-8 is an error that names the file and the line. A misspelt `expected` must never load silently. Jackson's location noise ("Source: REDACTED") is rewritten as a plain column.
+  - Widening the format later keeps old files valid, for example letting `input` take an object or `expected` take nested values. The Java API would not stretch the same way: `Case.expected()` returns `Map<String, String>`, so nested values would need a new accessor.
   - The id is the case's identity. Phase 3 pairs cases across branches by id, never by line position.
 - **Providers are separate modules** behind one small `Model` interface in the core, for example `verdict4j-anthropic` and `verdict4j-openai`. Use only official, documented SDKs and APIs.
   - The interface is `ModelResponse generate(ModelRequest)`, with one blocking call. A request holds a system prompt and one user message.
