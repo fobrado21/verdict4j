@@ -1,0 +1,445 @@
+package io.github.fobrado21.verdict4j.junit;
+
+import static io.github.fobrado21.verdict4j.Checks.check;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
+
+import io.github.fobrado21.verdict4j.Case;
+import io.github.fobrado21.verdict4j.PromptUnderTest;
+import io.github.fobrado21.verdict4j.RunFailedException;
+import io.github.fobrado21.verdict4j.Verdict;
+import io.github.fobrado21.verdict4j.fake.FakeModel;
+import java.io.UncheckedIOException;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtensionConfigurationException;
+import org.junit.jupiter.api.extension.ParameterResolutionException;
+import org.junit.platform.engine.TestExecutionResult;
+import org.junit.platform.engine.reporting.ReportEntry;
+import org.junit.platform.testkit.engine.EngineTestKit;
+import org.junit.platform.testkit.engine.Events;
+
+/**
+ * Runs small fixture classes through JUnit's own engine and checks what came out. The fixtures are
+ * nested classes, so Surefire doesn't run them on their own; every test below asserts that its
+ * fixture's test actually started.
+ */
+class VerdictExtensionTest {
+
+    @Test
+    void aBetterCandidatePassesAndReportsTheVerdict() {
+        Events events = run(BetterCandidate.class);
+
+        events.assertStatistics(stats -> stats.started(1).succeeded(1));
+        String report = report(events);
+        assertTrue(report.startsWith("40 cases, 5 runs each\n"), report);
+        assertTrue(report.contains("\nverdict    better"), report);
+    }
+
+    @Test
+    void aWorseCandidateFailsWhenAskedTo() {
+        Events events = run(WorseCandidateFailsOnWorse.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        Throwable failure = failure(events);
+        assertInstanceOf(AssertionError.class, failure);
+        assertTrue(failure.getMessage().startsWith("the verdict is \"worse\", which this test fails on\n40 cases"),
+                failure.getMessage());
+        assertTrue(failure.getMessage().contains("\ngot worse  order-"), failure.getMessage());
+    }
+
+    // By default the verdict is reported, not enforced: with no real change, "worse" still comes up
+    // now and then, and a build that fails at random teaches people to ignore it.
+    @Test
+    void byDefaultAWorseCandidateIsReportedButPasses() {
+        Events events = run(WorseCandidateReportOnly.class);
+
+        events.assertStatistics(stats -> stats.started(1).succeeded(1));
+        assertTrue(report(events).contains("\nverdict    worse"), report(events));
+    }
+
+    @Test
+    void identicalVersionsPassWithCantTell() {
+        Events events = run(SameVersions.class);
+
+        events.assertStatistics(stats -> stats.started(1).succeeded(1));
+        assertTrue(report(events).contains("\nverdict    can't tell yet"), report(events));
+    }
+
+    // A check that can never pass (a typo, a wrong expected value) would otherwise read as
+    // "can't tell" forever.
+    @Test
+    void aTestWhereEveryRunFailsIsReportedAsBroken() {
+        Events events = run(EveryRunFails.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        String message = failure(events).getMessage();
+        assertTrue(message.startsWith("every run failed on both sides, so the test itself is probably broken\n"), message);
+        assertTrue(message.contains("First failure (order-1): expected the answer to contain \"refund\""), message);
+    }
+
+    @Test
+    void runsEveryCaseTheGivenNumberOfTimesOnBothVersions() {
+        CountsRuns.CALLS.clear();
+        CountsRuns.BEFORE_EACH.set(0);
+
+        run(CountsRuns.class).assertStatistics(stats -> stats.started(1).succeeded(1));
+
+        assertEquals(80, CountsRuns.CALLS.size());
+        assertTrue(CountsRuns.CALLS.values().stream().allMatch(count -> count.get() == 3), CountsRuns.CALLS.toString());
+        assertEquals(1, CountsRuns.BEFORE_EACH.get(), "@BeforeEach runs once around all the runs");
+    }
+
+    @Test
+    void versionsCanComeFromInstanceMethods() {
+        run(InstanceVersions.class).assertStatistics(stats -> stats.started(1).succeeded(1));
+    }
+
+    @Test
+    void aBrokenModelCallStopsTheComparisonAndNamesTheCase() {
+        Events events = run(ModelCallFails.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        Throwable failure = failure(events);
+        assertInstanceOf(RunFailedException.class, failure);
+        assertEquals("candidate run 1 of 5 failed for case \"order-3\"", failure.getMessage());
+        assertInstanceOf(UncheckedIOException.class, failure.getCause());
+    }
+
+    // Model calls cost money, so a comparison that can't give a verdict must fail before the first.
+    @Test
+    void tooFewCasesFailBeforeAnyModelCall() {
+        TooFewCases.CALLS.set(0);
+
+        assertEquals("cases/few.jsonl: need at least 10 cases to compare, got 5",
+                configurationProblem(TooFewCases.class));
+        assertEquals(0, TooFewCases.CALLS.get());
+    }
+
+    @Test
+    void explainsAMissingCaseFile() {
+        assertEquals("case file cases/missing.jsonl isn't on the test classpath; put it under "
+                + "src/test/resources/cases/missing.jsonl", configurationProblem(MissingCaseFile.class));
+    }
+
+    @Test
+    void explainsAMissingBaseline() {
+        assertEquals("NoBaseline needs a method annotated @Baseline that returns the baseline version",
+                configurationProblem(NoBaseline.class));
+    }
+
+    @Test
+    void explainsTwoBaselines() {
+        String problem = configurationProblem(TwoBaselines.class);
+
+        assertTrue(problem.startsWith("TwoBaselines has more than one @Baseline method: "), problem);
+    }
+
+    @Test
+    void explainsAVersionOfTheWrongType() {
+        assertEquals("answers takes a String, but @Baseline returned a PromptUnderTest",
+                configurationProblem(WrongVersionType.class));
+    }
+
+    @Test
+    void explainsAMethodWithTheWrongParameters() {
+        Events events = run(WrongParameters.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        Throwable failure = failure(events);
+        assertInstanceOf(ParameterResolutionException.class, failure);
+        assertEquals("answers must take two parameters, the case and the version, as in "
+                + "answers(Case c, PromptUnderTest reply)", failure.getMessage());
+    }
+
+    // --- Fixtures -------------------------------------------------------------------------------
+
+    /** A version whose model gets the order number right at the given rate. */
+    static PromptUnderTest orders(long seed, double passRate) {
+        return PromptUnderTest.of("Answer briefly.", FakeModel.of(seed, request -> passRate,
+                request -> "Order " + request.userMessage().replaceAll("\\D", "") + " ships today.",
+                request -> "Sorry, I can't find that order."));
+    }
+
+    static class BetterCandidate {
+        @Baseline
+        static PromptUnderTest before() {
+            return orders(1, 0.4);
+        }
+
+        @Candidate
+        static PromptUnderTest after() {
+            return orders(2, 0.95);
+        }
+
+        @Cases("cases/orders.jsonl")
+        void answersWithTheOrderNumber(Case c, PromptUnderTest reply) {
+            check(reply.run(c.input())).contains(c.expected("orderNumber"));
+        }
+    }
+
+    static class WorseCandidateFailsOnWorse {
+        @Baseline
+        static PromptUnderTest before() {
+            return orders(3, 0.95);
+        }
+
+        @Candidate
+        static PromptUnderTest after() {
+            return orders(4, 0.4);
+        }
+
+        @Cases(value = "cases/orders.jsonl", failOn = Verdict.WORSE)
+        void answersWithTheOrderNumber(Case c, PromptUnderTest reply) {
+            check(reply.run(c.input())).contains(c.expected("orderNumber"));
+        }
+    }
+
+    static class WorseCandidateReportOnly {
+        @Baseline
+        static PromptUnderTest before() {
+            return orders(3, 0.95);
+        }
+
+        @Candidate
+        static PromptUnderTest after() {
+            return orders(4, 0.4);
+        }
+
+        @Cases("/cases/orders.jsonl")
+        void answersWithTheOrderNumber(Case c, PromptUnderTest reply) {
+            check(reply.run(c.input())).contains(c.expected("orderNumber"));
+        }
+    }
+
+    static class SameVersions {
+        @Baseline
+        static PromptUnderTest before() {
+            return orders(5, 1.0);
+        }
+
+        @Candidate
+        static PromptUnderTest after() {
+            return orders(6, 1.0);
+        }
+
+        @Cases("cases/orders.jsonl")
+        void answersWithTheOrderNumber(Case c, PromptUnderTest reply) {
+            check(reply.run(c.input())).contains(c.expected("orderNumber"));
+        }
+    }
+
+    static class EveryRunFails {
+        @Baseline
+        static PromptUnderTest before() {
+            return orders(7, 0.9);
+        }
+
+        @Candidate
+        static PromptUnderTest after() {
+            return orders(8, 0.9);
+        }
+
+        @Cases("cases/orders.jsonl")
+        void mentionsARefund(Case c, PromptUnderTest reply) {
+            check(reply.run(c.input())).contains("refund");
+        }
+    }
+
+    static class CountsRuns {
+        static final Map<String, AtomicInteger> CALLS = new ConcurrentHashMap<>();
+        static final AtomicInteger BEFORE_EACH = new AtomicInteger();
+
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @BeforeEach
+        void setUp() {
+            BEFORE_EACH.incrementAndGet();
+        }
+
+        @Cases(value = "cases/orders.jsonl", runs = 3)
+        void counts(Case c, String version) {
+            CALLS.computeIfAbsent(version + " " + c.id(), key -> new AtomicInteger()).incrementAndGet();
+        }
+    }
+
+    static class InstanceVersions {
+        private final String suffix = " ships today.";
+
+        @Baseline
+        PromptUnderTest before() {
+            return PromptUnderTest.of("x", FakeModel.of(9, request -> 1.0, request -> request.userMessage() + suffix,
+                    request -> "no"));
+        }
+
+        @Candidate
+        PromptUnderTest after() {
+            return before();
+        }
+
+        @Cases("cases/orders.jsonl")
+        void answers(Case c, PromptUnderTest reply) {
+            check(reply.run(c.input())).contains(suffix.trim());
+        }
+    }
+
+    static class ModelCallFails {
+        @Baseline
+        static PromptUnderTest before() {
+            return orders(10, 0.9);
+        }
+
+        @Candidate
+        static PromptUnderTest after() {
+            return PromptUnderTest.of("x", request -> {
+                if (request.userMessage().contains("1003")) {
+                    throw new UncheckedIOException(new java.io.IOException("connection reset"));
+                }
+                return io.github.fobrado21.verdict4j.ModelResponse.of("Order ships today.");
+            });
+        }
+
+        @Cases("cases/orders.jsonl")
+        void answers(Case c, PromptUnderTest reply) {
+            reply.run(c.input());
+        }
+    }
+
+    static class TooFewCases {
+        static final AtomicInteger CALLS = new AtomicInteger();
+
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases("cases/few.jsonl")
+        void answers(Case c, String version) {
+            CALLS.incrementAndGet();
+        }
+    }
+
+    static class MissingCaseFile {
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases("cases/missing.jsonl")
+        void answers(Case c, String version) {}
+    }
+
+    static class NoBaseline {
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases("cases/orders.jsonl")
+        void answers(Case c, String version) {}
+    }
+
+    static class TwoBaselines {
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Baseline
+        static String alsoBefore() {
+            return "older";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases("cases/orders.jsonl")
+        void answers(Case c, String version) {}
+    }
+
+    static class WrongVersionType {
+        @Baseline
+        static PromptUnderTest before() {
+            return orders(11, 0.5);
+        }
+
+        @Candidate
+        static PromptUnderTest after() {
+            return orders(12, 0.5);
+        }
+
+        @Cases("cases/orders.jsonl")
+        void answers(Case c, String version) {}
+    }
+
+    static class WrongParameters {
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases("cases/orders.jsonl")
+        void answers(String input) {}
+    }
+
+    // --- Helpers --------------------------------------------------------------------------------
+
+    // The test's own events: started, finished, and any report entries it published.
+    private static Events run(Class<?> fixture) {
+        return EngineTestKit.engine("junit-jupiter").selectors(selectClass(fixture)).execute().testEvents();
+    }
+
+    private static Throwable failure(Events events) {
+        return events.failed().stream()
+                .map(event -> event.getRequiredPayload(TestExecutionResult.class))
+                .findFirst().orElseThrow()
+                .getThrowable().orElseThrow();
+    }
+
+    private static String configurationProblem(Class<?> fixture) {
+        Events events = run(fixture);
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        Throwable failure = failure(events);
+        assertInstanceOf(ExtensionConfigurationException.class, failure);
+        return failure.getMessage();
+    }
+
+    private static String report(Events events) {
+        List<String> entries = events.reportingEntryPublished().stream()
+                .map(event -> event.getRequiredPayload(ReportEntry.class).getKeyValuePairs().get("verdict4j"))
+                .toList();
+        assertEquals(1, entries.size(), "one report entry per comparison");
+        return entries.get(0);
+    }
+}

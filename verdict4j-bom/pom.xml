@@ -41,6 +41,11 @@
         <artifactId>verdict4j-fake</artifactId>
         <version>${project.version}</version>
       </dependency>
+      <dependency>
+        <groupId>io.github.fobrado21</groupId>
+        <artifactId>verdict4j-junit</artifactId>
+        <version>${project.version}</version>
+      </dependency>
     </dependencies>
   </dependencyManagement>
 </project>

@@ -31,6 +31,7 @@
     <module>verdict4j-bom</module>
     <module>verdict4j-core</module>
     <module>verdict4j-fake</module>
+    <module>verdict4j-junit</module>
   </modules>
 
   <properties>
@@ -41,7 +42,9 @@
 
     <!-- Test only: cross-checks our JSON parser. -->
     <jackson.version>2.23.1</jackson.version>
-    <junit.version>6.1.3</junit.version>
+    <!-- The oldest JUnit we support (what Spring Boot 3.3 manages). The JUnit extension is compiled
+         against it so it never uses newer API; CI also runs everything on the newest JUnit. -->
+    <junit.version>5.10.5</junit.version>
   </properties>
 
   <dependencyManagement>

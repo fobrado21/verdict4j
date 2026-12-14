@@ -1,0 +1,164 @@
+package io.github.fobrado21.verdict4j.junit;
+
+import io.github.fobrado21.verdict4j.Case;
+import io.github.fobrado21.verdict4j.CaseFile;
+import io.github.fobrado21.verdict4j.Experiment;
+import io.github.fobrado21.verdict4j.ExperimentResult;
+import io.github.fobrado21.verdict4j.Verdict;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.lang.annotation.Annotation;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.extension.ExtensionConfigurationException;
+import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.extension.InvocationInterceptor;
+import org.junit.jupiter.api.extension.ParameterContext;
+import org.junit.jupiter.api.extension.ParameterResolutionException;
+import org.junit.jupiter.api.extension.ParameterResolver;
+import org.junit.jupiter.api.extension.ReflectiveInvocationContext;
+import org.junit.platform.commons.support.AnnotationSupport;
+import org.junit.platform.commons.support.HierarchyTraversalMode;
+import org.junit.platform.commons.support.ReflectionSupport;
+
+/**
+ * Runs {@link Cases} methods. JUnit's own call of the method is skipped; instead the method is
+ * called once per case, run and version through {@link Experiment}, so the whole comparison is one
+ * test. Uses only API that exists from JUnit 5.10 on.
+ */
+final class VerdictExtension implements ParameterResolver, InvocationInterceptor {
+
+    private static final String REPORT_KEY = "verdict4j";
+
+    @Override
+    public boolean supportsParameter(ParameterContext parameter, ExtensionContext context) {
+        return AnnotationSupport.isAnnotated(parameter.getDeclaringExecutable(), Cases.class);
+    }
+
+    // JUnit resolves parameters before calling interceptTestMethod, which then skips that call. So
+    // these values are never used; the real ones are passed for every run.
+    @Override
+    public Object resolveParameter(ParameterContext parameter, ExtensionContext context) {
+        Method method = (Method) parameter.getDeclaringExecutable();
+        String problem = signatureProblem(method);
+        if (problem != null) {
+            throw new ParameterResolutionException(problem);
+        }
+        return null;
+    }
+
+    @Override
+    public void interceptTestMethod(Invocation<Void> invocation, ReflectiveInvocationContext<Method> invocationContext,
+            ExtensionContext context) throws Throwable {
+        Method method = invocationContext.getExecutable();
+        Optional<Cases> settings = AnnotationSupport.findAnnotation(method, Cases.class);
+        if (settings.isEmpty()) {
+            invocation.proceed();
+            return;
+        }
+        invocation.skip();
+
+        Class<?> testClass = context.getRequiredTestClass();
+        Object instance = invocationContext.getTarget().orElse(null);
+        String problem = signatureProblem(method);
+        if (problem != null) {
+            throw new ExtensionConfigurationException(problem);
+        }
+        Object baseline = version(testClass, instance, Baseline.class, method);
+        Object candidate = version(testClass, instance, Candidate.class, method);
+        List<Case> cases = cases(testClass, settings.get().value());
+
+        Experiment experiment;
+        try {
+            experiment = Experiment.of(cases).withRuns(settings.get().runs());
+        } catch (IllegalArgumentException e) {
+            throw new ExtensionConfigurationException(settings.get().value() + ": " + e.getMessage(), e);
+        }
+        ExperimentResult result = experiment.compare(baseline, candidate,
+                (c, version) -> ReflectionSupport.invokeMethod(method, instance, c, version));
+
+        String summary = result.summary();
+        context.publishReportEntry(REPORT_KEY, summary);
+        System.out.println("verdict4j: " + testClass.getSimpleName() + "." + method.getName() + "\n"
+                + summary.lines().map(line -> "  " + line).collect(Collectors.joining("\n")));
+
+        if (result.everyRunFailed()) {
+            throw new AssertionError("every run failed on both sides, so the test itself is probably broken\n" + summary);
+        }
+        Verdict verdict = result.comparison().verdict();
+        if (Arrays.asList(settings.get().failOn()).contains(verdict)) {
+            throw new AssertionError("the verdict is \"" + words(verdict) + "\", which this test fails on\n" + summary);
+        }
+    }
+
+    private static String words(Verdict verdict) {
+        return switch (verdict) {
+            case BETTER -> "better";
+            case WORSE -> "worse";
+            case CANT_TELL -> "can't tell yet";
+        };
+    }
+
+    private static String signatureProblem(Method method) {
+        Class<?>[] types = method.getParameterTypes();
+        if (types.length != 2 || !types[0].isAssignableFrom(Case.class)) {
+            return method.getName() + " must take two parameters, the case and the version, as in "
+                    + method.getName() + "(Case c, PromptUnderTest reply)";
+        }
+        if (types[1].isPrimitive()) {
+            return method.getName() + " takes a " + types[1] + " as its version, which can't be one";
+        }
+        return null;
+    }
+
+    private static Object version(Class<?> testClass, Object instance, Class<? extends Annotation> marker,
+            Method casesMethod) {
+        String name = "@" + marker.getSimpleName();
+        List<Method> methods = AnnotationSupport.findAnnotatedMethods(testClass, marker, HierarchyTraversalMode.TOP_DOWN);
+        if (methods.isEmpty()) {
+            throw new ExtensionConfigurationException(testClass.getSimpleName() + " needs a method annotated "
+                    + name + " that returns the " + marker.getSimpleName().toLowerCase(Locale.ROOT) + " version");
+        }
+        if (methods.size() > 1) {
+            throw new ExtensionConfigurationException(testClass.getSimpleName() + " has more than one " + name
+                    + " method: " + methods.stream().map(Method::getName).collect(Collectors.joining(", ")));
+        }
+        Method method = methods.get(0);
+        if (method.getParameterCount() != 0 || method.getReturnType() == void.class) {
+            throw new ExtensionConfigurationException(
+                    name + " method " + method.getName() + "() must take no parameters and return the version");
+        }
+        Object target = Modifier.isStatic(method.getModifiers()) ? null : instance;
+        Object version = ReflectionSupport.invokeMethod(method, target);
+        if (version == null) {
+            throw new ExtensionConfigurationException(name + " method " + method.getName() + "() returned null");
+        }
+        Class<?> expected = casesMethod.getParameterTypes()[1];
+        if (!expected.isInstance(version)) {
+            throw new ExtensionConfigurationException(casesMethod.getName() + " takes a " + expected.getSimpleName()
+                    + ", but " + name + " returned a " + version.getClass().getSimpleName());
+        }
+        return version;
+    }
+
+    private static List<Case> cases(Class<?> testClass, String file) {
+        String path = file.startsWith("/") ? file.substring(1) : file;
+        try (InputStream in = testClass.getClassLoader().getResourceAsStream(path)) {
+            if (in == null) {
+                throw new ExtensionConfigurationException(
+                        "case file " + path + " isn't on the test classpath; put it under src/test/resources/" + path);
+            }
+            return CaseFile.read(in, path);
+        } catch (IllegalArgumentException e) {
+            throw new ExtensionConfigurationException(e.getMessage(), e);
+        } catch (IOException e) {
+            throw new UncheckedIOException("couldn't read case file " + path, e);
+        }
+    }
+}

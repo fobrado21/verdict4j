@@ -75,15 +75,16 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 | Build JDK | 25 | The current LTS. |
 | Bytecode target | **Java 17** (`maven.compiler.release=17`) | Many companies still run Java 17 or 21. A library that needs a newer Java cannot be used by them. Do not use APIs newer than 17 (no virtual threads). For parallel calls, use `java.net.http.HttpClient` async or an executor. |
 | Build tool | Maven 3.10.3, pinned by the Maven wrapper (`mvnw`, with a checksum) | The usual tool with Spring. Users need no install. |
-| CI | GitHub Actions, `./mvnw verify` on JDK 17 and 25 | 17 proves the code runs on the oldest Java we support; 25 is the release build. |
+| CI | GitHub Actions, `./mvnw verify` on JDK 17 and 25 with JUnit 5.10.5, plus JDK 25 with JUnit 6.1.3 | 17 proves the code runs on the oldest Java we support; 25 is the release build. The JUnit jobs prove the oldest and the newest JUnit. |
+| JUnit | The floor is **5.10.5** (what Spring Boot 3.3 manages), set by `junit.version`. Everything compiles and tests against it, so the extension can't use newer API; CI also runs on JUnit 6. `verdict4j-junit` has `junit-jupiter-api` as `provided`. | Anyone using the extension already has JUnit, so we never change its version. Checked: a consumer on JUnit 5.11.4 with no BOM keeps 5.11.4. The floor is a judgment, matching the Spring Boot 3.3+ line drawn before. Don't raise `junit.version` casually. |
 | Dependencies | **`verdict4j-core` has zero runtime dependencies.** An enforcer rule (`bannedDependencies` in core's POM) fails the build if one appears. | A test library must not change the user's production classpath. With `jackson-core` as a dependency it did: in a plain Maven project, even from test scope, it replaced an SDK's `jackson-core` 2.19.4 with 2.23.1 (measured). |
 | JSON | Our own strict parser (`Json`, package-private in core). `jackson-core` is a test-only dependency, used to cross-check it. | Our need is small and the grammar never changes. Big libraries keep third-party code off the user's classpath by relocating it inside their own jar (checked in the jars): JUnit Params (a CSV reader), ArchUnit (Guava, ASM), Testcontainers (Jackson, Guava, BouncyCastle) and the AWS SDK (jackson-core). We reach the same goal by writing one small parser instead. The cost: its bugs and security fixes are ours. Relocating Jackson would have cost a shade setup for a multi-release jar, a shipped jar the reactor tests don't run, and a release for every Jackson security fix. Rejected as well: a plain `jackson-core` dependency (the classpath problem above), Jackson 3 and Gson. |
 | License | Apache-2.0 | Common for Java libraries, and it includes a patent grant. |
 | Java package | `io.github.fobrado21.verdict4j` (also the `Automatic-Module-Name` of the core jar) | Matches the groupId. Every other module adds a suffix, e.g. `.fake` or `.openai`. Two jars must never share a package, because that breaks on the module path. |
-| Modules | `verdict4j-bom`, `verdict4j-core`, and `verdict4j-fake` (a published fake model that depends on core) | The fake lets someone try verdict4j without an API key. |
+| Modules | `verdict4j-bom`, `verdict4j-core`, `verdict4j-fake` (a published fake model) and `verdict4j-junit` (the JUnit Jupiter extension). The last two depend on core. | The fake lets someone try verdict4j without an API key. |
 | Setup for users | Import `verdict4j-bom` once, then add modules without versions | As JUnit, Jackson and Testcontainers do. The BOM has no parent, so importing it brings none of our own versions (such as JUnit) into the user's build. |
 | Non-API code | Package-private while only one module uses it. If another verdict4j module needs it, it goes into `io.github.fobrado21.verdict4j.internal`: public, but with no compatibility promise and left out of the Javadoc. | Users only see what they should use, and modules can still share code. |
-| Core without JUnit | Core's API (`CaseFile`, `PairedBootstrap`, `Model`, …) works on its own. JUnit is one front end. | Teams on TestNG, Spock or a plain `main` can use it too. |
+| Core without JUnit | Core's API (`Experiment`, `CaseFile`, `Checks`, `Model`, …) works on its own. The JUnit extension is a thin layer over `Experiment`. | Teams on TestNG, Spock or a plain `main` can use it too. |
 | Test framework (for users) | JUnit Jupiter (JUnit 5 and 6) | What Java teams use. |
 | Hosting | None. $0 | It is a library: Maven Central, docs on GitHub Pages, runs in the user's own CI. |
 | Maven groupId | `io.github.fobrado21` | Free, and verified through GitHub. Change it only if a domain is bought. |
@@ -93,7 +94,6 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
 - A small-sample correction for the interval: see the statistics rules below.
 - Retries for failed model calls. Settle this before the first real provider. Today one failed call stops the comparison, so one timeout in 400 paid calls throws away the whole run. The official SDKs retry some errors on their own; check how when adding the provider.
 - The first provider: the Anthropic official Java SDK, or the OpenAI official Java SDK. The OpenAI SDK can also reach local models through OpenAI-compatible servers.
-- Whether `RepeatedRuns` and `Scorer` become public API, which fits "core without JUnit", or move to `internal` when the JUnit extension needs them.
 
 ## Architecture rules
 
@@ -156,16 +156,30 @@ Latency (median)       1.8 s → 2.3 s       +0.5 s
   - The baseline and candidate get different seeds, so their run noise is independent, and the same pass-rate function, so they share difficulty. One fake given two system prompts also gets independent noise. If the sides shared noise, a no-change comparison would almost never call a winner.
   - The public surface is only the `of(...)` factories and `generate`, because the module is published and that surface is a commitment. A golden test pins the answers for one seed, since examples will print them.
   - The fake depends on core, so **core's own tests must not use it**: Maven rejects a dependency cycle even in test scope. Core tests use lambdas (`Model` and `Scorer` are functional interfaces) and seeded `java.util.Random` noise. The fake is tested and calibrated in its own module, through public API only.
-- **Repeated runs** (`RepeatedRuns`, package-private until the JUnit extension shows what users call):
+- **`Experiment` is the public way to run a comparison:** `Experiment.of(cases).withRuns(5).compare(baseline, candidate, (c, version) -> …)`.
+  - A version can be any type: a `PromptUnderTest` (a system prompt and a model), a model, or the user's own pipeline. `CaseRun<V>` is the body of one run.
+  - `Experiment.of` refuses fewer than 10 cases and repeated ids **before any model is called**, because calls cost money.
+  - The result (`ExperimentResult`) keeps the `Comparison` and, per case (`CaseResult`, carrying the `Case` and so its id), the passed runs on each side and the reason every failed run gave.
+  - `summary()` prints plain ASCII text: the pass rates, the change and its interval, the verdict, up to 3 cases that got worse with their first reason, and a warning when every run failed on both sides.
+  - `RepeatedRuns` and `Scorer` stay package-private engine parts behind it.
+- **Repeated runs** (`RepeatedRuns`, the engine behind `Experiment`):
   - Every case runs N times on each side, and the scores are averaged per case.
   - Runs alternate baseline, candidate, baseline, …, so drift during a session hits both sides alike.
   - The runner is sequential for now; it will get an executor when a real provider needs one.
   - **A run that couldn't happen stops the whole comparison** (`RunFailedException`). Examples are a failed model call or a mistake in a check. Such a run is never scored 0 and never dropped from one side only; either would bias the result. Retries are an open option.
-  - **A failed check scores 0.** `Scorer.passFail(body)` gives 1 if the body finishes and 0 at the first `AssertionError`, from our checks, AssertJ, JUnit or a Java `assert` (Surefire turns those on). One body is one metric: the first failed check ends the run.
+  - **A failed check scores 0.** `RepeatedRuns.passFail` gives 1 if the body finishes and 0 at the first `AssertionError`, from our checks, AssertJ, JUnit or a Java `assert` (Surefire turns those on), and keeps its message. One body is one metric: the first failed check ends the run.
   - Outside `passFail`, an `AssertionError` from a scorer stops the comparison like any other exception, so a numeric score (such as a future 1–5 judge) never quietly becomes 0.
-  - **Next (for the report and the JUnit extension):**
-    - `passFail` throws away the failure message, and `Scorer` returns only a `double`. Reshape it, while it is package-private, to keep the reason for each failed run.
-    - The report must flag a check that fails on every run of both sides. That is usually a setup mistake, and otherwise it reads as "can't tell".
+- **The JUnit extension** (`verdict4j-junit`, package `io.github.fobrado21.verdict4j.junit`):
+  - Public surface: `@Cases("cases/x.jsonl")` on a method `(Case c, V version)`, plus one `@Baseline` and one `@Candidate` method returning the versions (static or not, no parameters). The extension class itself is package-private.
+  - **How it works:** `@Cases` is meta-annotated with `@Test` and `@ExtendWith`. The extension's `InvocationInterceptor` skips JUnit's own call of the method and runs `Experiment`, calling the method once per case, run and version through `ReflectionSupport.invokeMethod`. That unwraps exceptions, so a failed check arrives as an `AssertionError`, and it works on package-private classes. Parameters are resolved as placeholder nulls for the skipped call.
+    - So the whole comparison is **one test entry**. `@BeforeEach` runs once around all the runs, and every run shares one test instance.
+  - Case files are found on the test classpath from its root: `cases/x.jsonl` is `src/test/resources/cases/x.jsonl`.
+  - **What fails the test:**
+    - Only the verdicts listed in `@Cases(failOn = …)`. **The default is none: the verdict is reported, not enforced.** With no real change, about 1 method in 30 at 40 cases comes out "worse", so 20 methods failing on "worse" would turn about 45% of unchanged CI runs red, and a rerun makes new model calls that often pass. `failOn = Verdict.WORSE` opts in; `{WORSE, CANT_TELL}` demands a confident gain.
+    - Always: every run failing on both sides. That is a broken test, which would otherwise read as "can't tell" forever.
+    - Configuration mistakes are `ExtensionConfigurationException`s with a fix in the message: a missing case file, fewer than 10 cases, a missing or repeated `@Baseline`/`@Candidate`, or a version of the wrong type. A wrong method signature is a `ParameterResolutionException`.
+  - Output: the summary is printed to stdout (prefixed `verdict4j: Class.method`) and published as a JUnit report entry under the key `verdict4j`.
+  - Tests use JUnit's `EngineTestKit` on nested fixture classes, which Surefire doesn't discover by itself; each test asserts its fixture's test actually started.
 - **Calls to real models are opt-in.** They run only with an explicit flag and a budget cap, and the API keys come from environment variables. Never commit a key.
 - **The statistics are code that others will trust.**
   - Phase 1 uses a paired bootstrap over cases. It resamples whole cases and keeps the before and after of each case together. It reports a percentile 95% interval and uses a seeded random generator, so a run can be reproduced.

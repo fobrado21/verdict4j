@@ -1,0 +1,5 @@
+{"id": "order-1", "input": "Where is order 1001?", "expected": {"orderNumber": "1001"}}
+{"id": "order-2", "input": "Where is order 1002?", "expected": {"orderNumber": "1002"}}
+{"id": "order-3", "input": "Where is order 1003?", "expected": {"orderNumber": "1003"}}
+{"id": "order-4", "input": "Where is order 1004?", "expected": {"orderNumber": "1004"}}
+{"id": "order-5", "input": "Where is order 1005?", "expected": {"orderNumber": "1005"}}
