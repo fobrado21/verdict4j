@@ -32,6 +32,7 @@
     <module>verdict4j-core</module>
     <module>verdict4j-fake</module>
     <module>verdict4j-junit</module>
+    <module>verdict4j-openai</module>
   </modules>
 
   <properties>
@@ -40,7 +41,8 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
-    <!-- Test only: cross-checks our JSON parser. -->
+    <!-- Test only, in core: cross-checks our JSON parser. Not managed here, so it can't change the
+         Jackson that a provider SDK brings. -->
     <jackson.version>2.23.1</jackson.version>
     <!-- The oldest JUnit we support (what Spring Boot 3.3 manages). The JUnit extension is compiled
          against it so it never uses newer API; CI also runs everything on the newest JUnit. -->
@@ -49,11 +51,6 @@
 
   <dependencyManagement>
     <dependencies>
-      <dependency>
-        <groupId>com.fasterxml.jackson.core</groupId>
-        <artifactId>jackson-core</artifactId>
-        <version>${jackson.version}</version>
-      </dependency>
       <dependency>
         <groupId>org.junit</groupId>
         <artifactId>junit-bom</artifactId>

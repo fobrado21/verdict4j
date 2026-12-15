@@ -77,6 +77,19 @@ Model model = request -> ModelResponse.of(
         yourClient.reply(request.systemPrompt(), request.userMessage()));
 ```
 
+### OpenAI, or a model on your own machine
+
+`verdict4j-openai` gives you a `Model` on the official OpenAI Java SDK:
+
+```java
+Model model = OpenAiModel.fromEnv("your-model");          // reads OPENAI_API_KEY
+Model cooler = model.withSettings(p -> p.temperature(0.2)); // compare settings too
+```
+
+It uses the Chat Completions API, which OpenAI-compatible servers speak as well. Set `OPENAI_BASE_URL` (for Ollama, `http://localhost:11434/v1`) and `OPENAI_API_KEY` to any value, and the runs cost nothing.
+
+Calls run one at a time for now, so a test with 40 cases makes 400 calls in a row. The SDK retries timeouts, rate limits and server errors twice; a call that still fails stops the comparison rather than counting as a wrong answer. Give the client more retries for long runs: `OpenAiModel.of(OpenAIOkHttpClient.builder().fromEnv().maxRetries(5).build(), "your-model")`.
+
 A version doesn't have to be a prompt. `@Baseline` and `@Candidate` can return a model, or your whole pipeline; the `@Cases` method takes whatever they return.
 
 ### Without JUnit
@@ -113,11 +126,13 @@ verdict4j isn't on Maven Central yet. Until it is, build it with `./mvnw install
 </dependencies>
 ```
 
-It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. It adds nothing else to your classpath: the core has no dependencies, and the extension uses the JUnit you already have.
+For OpenAI, add `verdict4j-openai` as well.
+
+It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. The core has no dependencies, and the extension uses the JUnit you already have. `verdict4j-openai` brings the OpenAI SDK (5.4) into your tests only; if your project already uses SDK 3.x to 5.x, it keeps its own.
 
 ## Status
 
-Early days. Done: case files, repeated runs, exact checks, the paired comparison and the JUnit extension. Next: a real model provider, a Markdown report, then an AI judge and cost and latency per answer.
+Early days. Done: case files, repeated runs, exact checks, the paired comparison, the JUnit extension and an OpenAI provider. Next: parallel calls, a Markdown report, then an AI judge and cost and latency per answer.
 
 ## Building
 

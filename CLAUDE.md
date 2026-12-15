@@ -82,13 +82,15 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | Build JDK | 25 | The current LTS. |
 | Bytecode target | **Java 17** (`maven.compiler.release=17`) | Many companies still run Java 17 or 21. A library that needs a newer Java cannot be used by them. Do not use APIs newer than 17 (no virtual threads). For parallel calls, use `java.net.http.HttpClient` async or an executor. |
 | Build tool | Maven 3.10.3, pinned by the Maven wrapper (`mvnw`, with a checksum) | The usual tool with Spring. Users need no install. |
-| CI | GitHub Actions, `./mvnw verify` on JDK 17 and 25 with JUnit 5.10.5, plus JDK 25 with JUnit 6.1.3 | 17 proves the code runs on the oldest Java we support; 25 is the release build. The JUnit jobs prove the oldest and the newest JUnit. |
+| CI | GitHub Actions, `./mvnw install` then the sample, on: JDK 17 with JUnit 5.10.5 and OpenAI SDK 3.0.0; JDK 25 with JUnit 5.10.5 and SDK 5.4.0; JDK 25 with JUnit 6.1.3 and SDK 5.4.0 | 17 proves the code runs on the oldest Java we support; 25 is the release build. The JUnit and SDK versions prove the oldest and the newest we support. |
 | JUnit | The floor is **5.10.5** (what Spring Boot 3.3 manages), set by `junit.version`. Everything compiles and tests against it, so the extension can't use newer API; CI also runs on JUnit 6. `verdict4j-junit` has `junit-jupiter-api` as `provided`. | Anyone using the extension already has JUnit, so we never change its version. Checked: a consumer on JUnit 5.11.4 with no BOM keeps 5.11.4. Also checked: a Spring Boot 4.1.3 project on Java 25 (JUnit 6.0.3, Jackson 3) runs a `@Cases` test inside `@SpringBootTest`, with the model as an injected bean. The floor is a judgment, matching the Spring Boot 3.3+ line drawn before. Don't raise `junit.version` casually. |
 | Dependencies | **`verdict4j-core` has zero runtime dependencies.** An enforcer rule (`bannedDependencies` in core's POM) fails the build if one appears. | A test library must not change the user's production classpath. With `jackson-core` as a dependency it did: in a plain Maven project, even from test scope, it replaced an SDK's `jackson-core` 2.19.4 with 2.23.1 (measured). |
 | JSON | Our own strict parser (`Json`, package-private in core). `jackson-core` is a test-only dependency, used to cross-check it. | Our need is small and the grammar never changes. Big libraries keep third-party code off the user's classpath by relocating it inside their own jar (checked in the jars): JUnit Params (a CSV reader), ArchUnit (Guava, ASM), Testcontainers (Jackson, Guava, BouncyCastle) and the AWS SDK (jackson-core). We reach the same goal by writing one small parser instead. The cost: its bugs and security fixes are ours. Relocating Jackson would have cost a shade setup for a multi-release jar, a shipped jar the reactor tests don't run, and a release for every Jackson security fix. Rejected as well: a plain `jackson-core` dependency (the classpath problem above), Jackson 3 and Gson. |
 | License | Apache-2.0 | Common for Java libraries, and it includes a patent grant. |
 | Java package | `io.github.fobrado21.verdict4j` (also the `Automatic-Module-Name` of the core jar) | Matches the groupId. Every other module adds a suffix, e.g. `.fake` or `.openai`. Two jars must never share a package, because that breaks on the module path. |
-| Modules | `verdict4j-bom`, `verdict4j-core`, `verdict4j-fake` (a published fake model) and `verdict4j-junit` (the JUnit Jupiter extension). The last two depend on core. | The fake lets someone try verdict4j without an API key. |
+| Modules | `verdict4j-bom`, `verdict4j-core`, `verdict4j-fake` (a published fake model), `verdict4j-junit` (the JUnit Jupiter extension) and `verdict4j-openai` (the first provider). The last three depend on core. | The fake lets someone try verdict4j without an API key. |
+| First provider | **OpenAI**, through the official OpenAI Java SDK (decided by the owner on 2026-12-14). Anthropic comes next, as its own module. | It also reaches OpenAI-compatible servers, local models included, so real runs can cost nothing. |
+| Retries | **verdict4j doesn't retry.** A provider relies on its SDK's retries, and a call that still fails stops the comparison. | The OpenAI SDK already retries twice by default, with backoff, on timeouts, connection errors and HTTP 408, 409, 429 and 5xx (read from its bytecode). A second retry layer would multiply waits. Users raise `maxRetries` on their own client for long runs. |
 | Setup for users | Import `verdict4j-bom` once, then add modules without versions | As JUnit, Jackson and Testcontainers do. The BOM has no parent, so importing it brings none of our own versions (such as JUnit) into the user's build. |
 | Non-API code | Package-private while only one module uses it. If another verdict4j module needs it, it goes into `io.github.fobrado21.verdict4j.internal`: public, but with no compatibility promise and left out of the Javadoc. | Users only see what they should use, and modules can still share code. |
 | Verdict in JUnit | **Reported, not enforced, by default** (`@Cases(failOn = {})`, decided by the owner on 2026-12-13). `failOn = Verdict.WORSE` opts in. | With no real change, about 1 method in 30 at 40 cases still comes out "worse". With 20 such methods, about 45% of unchanged CI runs would go red, and a rerun often passes. The cost: by default, no regression turns the build red, and the verdict is only in the log. Phase 3 builds the real CI gate. |
@@ -101,8 +103,6 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 **Open decisions (ask the owner):**
 - **"Not worse by more than X points"** for model switches (use case 2). "Can't tell yet" isn't "safe to switch": the sample's switch prints an interval from -10.0 to +2.5 points. The real question is a margin check, which the three verdicts can't answer. Don't build it before Phase 4.
 - A small-sample correction for the interval: see the statistics rules below.
-- Retries for failed model calls. Settle this before the first real provider. Today one failed call stops the comparison, so one timeout in 400 paid calls throws away the whole run. The official SDKs retry some errors on their own; check how when adding the provider.
-- The first provider: the Anthropic official Java SDK, or the OpenAI official Java SDK. The OpenAI SDK can also reach local models through OpenAI-compatible servers.
 
 ## Architecture rules
 
@@ -158,6 +158,15 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
   - The interface is `ModelResponse generate(ModelRequest)`, with one blocking call. A request holds a system prompt and one user message.
   - `ModelRequest` and `ModelResponse` are final classes built with `of(...)`, not records, so fields such as token counts can be added in Phase 2 without breaking providers already compiled against them.
   - Implementations must be thread-safe.
+- **`verdict4j-openai`** (package `io.github.fobrado21.verdict4j.openai`): `OpenAiModel.fromEnv(model)` or `OpenAiModel.of(client, model)`, plus `withSettings(Consumer<ChatCompletionCreateParams.Builder>)` for temperature, token limits and the like (use case 4). Settings stack, and each call returns a new model.
+  - **The Chat Completions API, not Responses,** because OpenAI-compatible servers (Ollama, LM Studio, vLLM) speak it. `fromEnv` reads `OPENAI_API_KEY` and `OPENAI_BASE_URL`. The SDK refuses to build a client without a key, so local servers need `OPENAI_API_KEY` set to any value.
+  - An empty system prompt sends no system message. A refusal becomes the answer, so checks fail it. A response with no message at all stops the comparison.
+  - **The SDK is a compile dependency (5.4.0, `openai.version`).** That's what a provider module is for. Checked in a Spring Boot 4.1.3 app: adding `verdict4j-openai` in test scope leaves its compile and runtime classpaths identical (21 jars each), and Boot's BOM aligns the SDK's Jackson and Kotlin.
+  - **It runs on a project's own SDK, 3.0 to 5.x.** A project that already depends on `openai-java` gets its own version (Maven's nearest wins). So the code reads the response through `_choices()` and `_message()`, whose signatures are the same in 3.x, 4.x and 5.x; `choices()`, `message()` and `model()` changed in 5.0.
+    - Checked twice. Every one of the 13 SDK calls in the compiled class has the same bytecode signature in 3.0.0, 4.0.0, 5.0.0 and 5.4.0. The tests also pass on 3.0.0, 3.7.1, 4.119.0, 5.0.0 and 5.4.0.
+    - CI runs the module on 3.0.0. Recheck the signatures when `OpenAiModel` calls something new: compiling against an old SDK doesn't prove the jar built against 5.4 runs on it.
+  - The parent's `dependencyConvergence` rule is off for this module: the SDK's own tree doesn't converge (Jackson and Kotlin), which isn't ours to fix. For the same reason, the parent POM doesn't manage `jackson-core`; core sets its test-only version itself, so it can't change the Jackson a provider SDK brings.
+  - Tests run the real SDK against `LocalOpenAiServer`, the JDK's built-in HTTP server on localhost, with canned responses. `OpenAiLiveTest` makes one real call, and only with `VERDICT4J_LIVE_TESTS=true`, `OPENAI_API_KEY` and `VERDICT4J_OPENAI_MODEL` set.
 - **No unit test calls the network.**
 - **A fake model** gives answers with controlled noise. It is `FakeModel` in the published module `verdict4j-fake` (package `io.github.fobrado21.verdict4j.fake`), so users can try verdict4j without an API key.
   - Each request has a pass rate, which plays the part of case difficulty.
@@ -254,8 +263,9 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 - Sources and Javadoc jars, signing, and Central Portal publishing. Leave `internal` packages out of the Javadoc.
 
 **Where Phase 1 stands:**
-- Done: case files, repeated runs, exact checks, the paired bootstrap and verdict, the console summary, the JUnit extension, the fake model, the sample project, and a README with a quick start.
-- Left: one real provider, a Markdown report, and the release setup above.
+- Done: case files, repeated runs, exact checks, the paired bootstrap and verdict, the console summary, the JUnit extension, the fake model, the sample project, a README with a quick start, and the OpenAI provider.
+- Left: a Markdown report and the release setup above.
+- Next, though not a Phase 1 item: parallel calls. The runner is sequential, so a 40-case test makes 400 calls in a row, minutes with a real model.
 
 **Phase 1 is done when:**
 - `./mvnw verify` passes on a clean machine with JDK 25.

@@ -38,7 +38,13 @@ The stand-ins are seeded, so you get the same numbers every time. A real model g
 
 ## Use a real model
 
-Replace the stand-ins in `StandInModels` with any `Model`. It's one method: it gets a system prompt and a user message and returns the reply.
+Replace the stand-ins in `StandInModels` with a real `Model`. For OpenAI, or an OpenAI-compatible server such as a local model, add `verdict4j-openai` and return:
+
+```java
+OpenAiModel.fromEnv("your-model")   // reads OPENAI_API_KEY, and OPENAI_BASE_URL if set
+```
+
+Any other client fits too: a `Model` is one method that gets a system prompt and a user message and returns the reply.
 
 ```java
 Model model = request -> ModelResponse.of(

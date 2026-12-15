@@ -1,0 +1,176 @@
+package io.github.fobrado21.verdict4j.openai;
+
+import static io.github.fobrado21.verdict4j.Checks.check;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import io.github.fobrado21.verdict4j.Case;
+import io.github.fobrado21.verdict4j.Experiment;
+import io.github.fobrado21.verdict4j.ExperimentResult;
+import io.github.fobrado21.verdict4j.ModelRequest;
+import io.github.fobrado21.verdict4j.PromptUnderTest;
+import io.github.fobrado21.verdict4j.RunFailedException;
+import io.github.fobrado21.verdict4j.Verdict;
+import io.github.fobrado21.verdict4j.openai.LocalOpenAiServer.Reply;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.Test;
+
+/** Runs the real OpenAI SDK against {@link LocalOpenAiServer}, so nothing leaves the machine. */
+class OpenAiModelTest {
+
+    @Test
+    void sendsTheSystemPromptAndTheInputAsChatMessages() {
+        try (var server = new LocalOpenAiServer(request -> Reply.content("Order 4101 ships today."))) {
+            String answer = OpenAiModel.of(server.client(0), "test-model")
+                    .generate(ModelRequest.of("Answer briefly.", "Where is order 4101?")).text();
+
+            assertEquals("Order 4101 ships today.", answer);
+            LocalOpenAiServer.Request request = server.requests().get(0);
+            assertEquals("/v1/chat/completions", request.path());
+            assertEquals("Bearer test-key", request.authorization());
+            assertEquals("test-model", request.body().get("model").asText());
+            JsonNode messages = request.body().get("messages");
+            assertEquals(2, messages.size());
+            assertEquals("system", messages.get(0).get("role").asText());
+            assertEquals("Answer briefly.", messages.get(0).get("content").asText());
+            assertEquals("user", messages.get(1).get("role").asText());
+            assertEquals("Where is order 4101?", messages.get(1).get("content").asText());
+        }
+    }
+
+    @Test
+    void leavesOutAnEmptySystemPrompt() {
+        try (var server = new LocalOpenAiServer(request -> Reply.content("hi"))) {
+            OpenAiModel.of(server.client(0), "test-model").generate(ModelRequest.of("", "hello"));
+
+            JsonNode messages = server.requests().get(0).body().get("messages");
+            assertEquals(1, messages.size());
+            assertEquals("user", messages.get(0).get("role").asText());
+        }
+    }
+
+    // A refusal is how the model answered, so checks should fail it like any other wrong answer.
+    @Test
+    void aRefusalIsTheAnswer() {
+        try (var server = new LocalOpenAiServer(request -> Reply.refusal("I can't help with that."))) {
+            String answer = OpenAiModel.of(server.client(0), "test-model").generate(ModelRequest.of("", "x")).text();
+
+            assertEquals("I can't help with that.", answer);
+        }
+    }
+
+    @Test
+    void noContentIsAnEmptyAnswer() {
+        try (var server = new LocalOpenAiServer(request -> Reply.content(null))) {
+            assertEquals("", OpenAiModel.of(server.client(0), "test-model").generate(ModelRequest.of("", "x")).text());
+        }
+    }
+
+    // Use case 4, a settings change: the same model with a different temperature, say.
+    @Test
+    void appliesSettingsToEveryCall() {
+        try (var server = new LocalOpenAiServer(request -> Reply.content("ok"))) {
+            OpenAiModel model = OpenAiModel.of(server.client(0), "test-model")
+                    .withSettings(params -> params.temperature(0.2))
+                    .withSettings(params -> params.maxCompletionTokens(50L));
+
+            model.generate(ModelRequest.of("", "a"));
+            model.generate(ModelRequest.of("", "b"));
+
+            for (LocalOpenAiServer.Request request : server.requests()) {
+                assertEquals(0.2, request.body().get("temperature").asDouble());
+                assertEquals(50, request.body().get("max_completion_tokens").asInt());
+            }
+        }
+    }
+
+    @Test
+    void settingsMakeANewModelAndLeaveTheOldOneAlone() {
+        try (var server = new LocalOpenAiServer(request -> Reply.content("ok"))) {
+            OpenAiModel plain = OpenAiModel.of(server.client(0), "test-model");
+            plain.withSettings(params -> params.temperature(0.2));
+
+            plain.generate(ModelRequest.of("", "a"));
+
+            assertFalse(server.requests().get(0).body().has("temperature"));
+        }
+    }
+
+    // verdict4j doesn't retry on its own; the SDK's retries (on by default) handle rate limits.
+    @Test
+    void theSdkRetriesARateLimit() {
+        AtomicInteger calls = new AtomicInteger();
+        try (var server = new LocalOpenAiServer(
+                request -> calls.incrementAndGet() == 1 ? Reply.rateLimited() : Reply.content("ok"))) {
+            String answer = OpenAiModel.of(server.client(2), "test-model").generate(ModelRequest.of("", "x")).text();
+
+            assertEquals("ok", answer);
+            assertEquals(2, server.requests().size());
+        }
+    }
+
+    @Test
+    void aCallThatStillFailsThrows() {
+        try (var server = new LocalOpenAiServer(request -> Reply.error(500))) {
+            OpenAiModel model = OpenAiModel.of(server.client(0), "test-model");
+
+            assertThrows(RuntimeException.class, () -> model.generate(ModelRequest.of("", "x")));
+        }
+    }
+
+    // The whole chain with the real SDK: a prompt change that makes the model repeat the number.
+    @Test
+    void worksInAComparison() {
+        List<Case> cases = IntStream.range(0, 12)
+                .mapToObj(i -> Case.of("order-" + i, "Where is order " + (4100 + i) + "?",
+                        Map.of("orderNumber", String.valueOf(4100 + i))))
+                .toList();
+        try (var server = new LocalOpenAiServer(request -> {
+            JsonNode messages = request.body().get("messages");
+            String system = messages.get(0).get("content").asText();
+            String input = messages.get(1).get("content").asText();
+            return Reply.content(system.contains("repeat") ? "Order " + input.replaceAll("\\D", "") + " ships today."
+                    : "Your order ships today.");
+        })) {
+            OpenAiModel model = OpenAiModel.of(server.client(0), "test-model");
+
+            ExperimentResult result = Experiment.of(cases).withRuns(2).compare(
+                    PromptUnderTest.of("Answer briefly.", model),
+                    PromptUnderTest.of("Answer briefly and repeat the order number.", model),
+                    (c, reply) -> check(reply.run(c.input())).contains(c.expected("orderNumber")));
+
+            assertEquals(Verdict.BETTER, result.comparison().verdict());
+            assertEquals(48, server.requests().size());
+        }
+    }
+
+    // A failed call that the SDK gave up on must stop the comparison, never count as a wrong answer.
+    @Test
+    void aFailedCallStopsAComparison() {
+        List<Case> cases = IntStream.range(0, 10)
+                .mapToObj(i -> Case.of("c-" + i, "input " + i, Map.of()))
+                .toList();
+        try (var server = new LocalOpenAiServer(request -> Reply.error(503))) {
+            OpenAiModel model = OpenAiModel.of(server.client(0), "test-model");
+
+            assertThrows(RunFailedException.class, () -> Experiment.of(cases).compare(
+                    PromptUnderTest.of("a", model), PromptUnderTest.of("b", model),
+                    (c, reply) -> reply.run(c.input())));
+        }
+    }
+
+    @Test
+    void refusesMissingArguments() {
+        assertThrows(NullPointerException.class, () -> OpenAiModel.of(null, "m"));
+        try (var server = new LocalOpenAiServer(request -> Reply.content("ok"))) {
+            assertThrows(NullPointerException.class, () -> OpenAiModel.of(server.client(0), null));
+            assertThrows(IllegalArgumentException.class, () -> OpenAiModel.of(server.client(0), " "));
+            assertThrows(NullPointerException.class, () -> OpenAiModel.of(server.client(0), "m").withSettings(null));
+        }
+    }
+}
