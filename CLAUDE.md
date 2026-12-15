@@ -197,6 +197,11 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
       - Not with 1 run, and not when every run failed: the broken-test warning covers that.
       - It's labelled `note`, not `warning`, because nothing is wrong.
   - `RepeatedRuns` and `Scorer` stay package-private engine parts behind it.
+- **`MarkdownReport.render(Map<String, ExperimentResult>)`** turns comparisons into one Markdown document, in the map's order. It's for a file, a CI job summary, and in Phase 3 a pull request comment.
+  - Layout: an overview table (`✅ better`, `❌ worse`, `⚪ can't tell yet`; the interval carries its own level, since `withBootstrap` can change it), then a section per comparison: the numbers, the note or warning as a blockquote, the cases that got worse (only under "worse", up to 20), and every case in a collapsed `<details>` table.
+  - The summary and the report share their rules and wording through package-private parts of `ExperimentResult`.
+  - **Everything from outside is escaped:** titles, case ids and failure reasons, which quote model answers. Every ASCII punctuation mark gets a backslash, which CommonMark always reads literally. That stops emphasis, links, images, HTML, entities, autolinks (`http\:`, `www\.`) and table pipes; control characters become spaces. Our own sentences are not escaped.
+    - The test feeds in a model answer with an `<img onerror>`, a link, a bare `www.` address, bold, code, a pipe, a newline, an entity and a heading. It checks that nothing comes out live and that the row keeps exactly 5 unescaped pipes.
 - **Repeated runs** (`RepeatedRuns`, the engine behind `Experiment`):
   - Every case runs N times on each side, and the scores are averaged per case.
   - Runs are queued alternating baseline, candidate, baseline, …, so drift during a session hits both sides alike.
@@ -232,6 +237,10 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
     - Configuration mistakes are `ExtensionConfigurationException`s with a fix in the message: a missing case file, fewer than 10 cases, a missing or repeated `@Baseline`/`@Candidate`, or a version of the wrong type. A wrong method signature is a `ParameterResolutionException`.
   - **A failed assumption skips the test, wherever it is.** In the method, `@BeforeEach` or a version method: real-model tests are opt-in, typically with `assumeTrue(apiKey != null)`. Inside the method it arrives wrapped in a `RunFailedException`, which the extension unwraps.
   - Output: the summary is printed to stdout (prefixed `verdict4j: Class.method`) and published as a JUnit report entry under the key `verdict4j`.
+  - **One Markdown report per test run** (`RunReport`, kept in the root context's store, which lives exactly one run). It goes to `target/verdict4j/report.md`; the JUnit configuration parameter `verdict4j.report.file` moves it, and an empty value turns it off.
+    - Rewritten after each comparison, sorted by title, so it is complete whenever the run stops and the same whatever order tests ran in. Titles are `SimpleClass.method`, or the full class name when two classes share a simple name.
+    - A report that can't be written prints a warning and never fails the test.
+    - CI appends the sample's report to the GitHub Actions job summary (in the JUnit 6 job), so each run shows one.
   - Tests use JUnit's `EngineTestKit` on nested fixture classes, which Surefire doesn't discover by itself; each test asserts its fixture's test actually started.
 - **Calls to real models are opt-in.** They run only with an explicit flag and a budget cap, and the API keys come from environment variables. Never commit a key.
 - **The statistics are code that others will trust.**
@@ -286,8 +295,8 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 - Sources and Javadoc jars, signing, and Central Portal publishing. Leave `internal` packages out of the Javadoc.
 
 **Where Phase 1 stands:**
-- Done: case files, repeated runs, exact checks, the paired bootstrap and verdict, the console summary, the JUnit extension, the fake model, the sample project, a README with a quick start, and the OpenAI provider.
-- Left: a Markdown report and the release setup above.
+- Done: case files, repeated runs, exact checks, the paired bootstrap and verdict, the console summary and Markdown report, the JUnit extension, the fake model, the sample project, a README with a quick start, and the OpenAI provider.
+- Left: the release setup above. Then tag `v0.1.0`.
 - Also done, though not a Phase 1 item: parallel calls (`concurrency`).
 
 **Phase 1 is done when:**
