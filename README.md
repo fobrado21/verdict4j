@@ -102,7 +102,7 @@ Good to know:
 - Calls run one at a time unless you ask for more: `@Cases(value = "...", concurrency = 8)`, or `Experiment.withConcurrency(8)`. The verdict is the same either way.
   - With more than one, your `@Cases` method runs on verdict4j's threads, several at once. It mustn't change shared state, and anything tied to the test's thread (a transaction, a security context, logging MDC) isn't there.
   - More calls at once hit rate limits sooner, so raise `maxRetries` along with it.
-  - How much faster it gets depends on the server. A local Ollama handles one request per model at a time unless `OLLAMA_NUM_PARALLEL` says otherwise (the default is 1, except on Apple's MLX backend).
+  - How much faster it gets depends on the server. A local Ollama handles one request per model at a time unless `OLLAMA_NUM_PARALLEL` says otherwise (the default is 1, except on Apple's MLX backend). Each slot needs memory: on a 4 GB GPU, 4 slots pushed a 3B model partly onto the CPU and slowed every call, while 2 slots kept it on the GPU and ran 400 calls in 155 s instead of 236 s.
 - The SDK retries timeouts, rate limits and server errors twice. A call that still fails stops the comparison, rather than counting as a wrong answer. Its default timeout is 10 minutes per call, so for long runs give the client more retries and less patience: `OpenAiModel.of(OpenAIOkHttpClient.builder().fromEnv().maxRetries(5).timeout(Duration.ofMinutes(2)).build(), "your-model")`.
 - An empty reply or a refusal is an answer: checks fail it, and the run scores 0. So does an answer cut off by a token limit, if the check needed the missing part.
 
