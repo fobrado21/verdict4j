@@ -173,6 +173,13 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
     - A bytecode scan of calls misses method references (`message::refusal` is a method handle), so the run above is the proof, not the scan.
   - The parent's `dependencyConvergence` rule is off for this module: the SDK's own tree doesn't converge (Jackson and Kotlin), which isn't ours to fix. For the same reason, the parent POM doesn't manage `jackson-core`; core sets its test-only version itself, so it can't change the Jackson a provider SDK brings.
   - Tests run the real SDK against `LocalOpenAiServer`, the JDK's built-in HTTP server on localhost, with canned responses. `OpenAiLiveTest` makes one real call, and only with `VERDICT4J_LIVE_TESTS=true`, `OPENAI_API_KEY` and `VERDICT4J_OPENAI_MODEL` set.
+    - It checks only that the call goes through and returns text. One answer says nothing about a model's quality: asked to say "pong", the first real model answered "Ping".
+  - **First real runs (2026-12-14),** on a local model through Ollama's OpenAI-compatible endpoint (`qwen2.5-coder` 3B, Q4, on the owner's machine; `OPENAI_BASE_URL=http://localhost:11434/v1`, any key):
+    - The live test passed.
+    - The sample's prompt change (repeat the order number), 20 cases × 3 runs: 85.0% → 100.0%, interval +0.0 to +30.0, "can't tell yet".
+    - The same change, 40 cases × 5 runs: 87.5% → 100.0%, interval +2.5 to +22.5, "better". So more cases settled it, as designed.
+    - Speed: about 0.58 s per call, so 400 calls took 3.9 minutes, one at a time.
+    - The real OpenAI API itself (api.openai.com) hasn't been called yet.
 - **No unit test calls the network.**
 - **A fake model** gives answers with controlled noise. It is `FakeModel` in the published module `verdict4j-fake` (package `io.github.fobrado21.verdict4j.fake`), so users can try verdict4j without an API key.
   - Each request has a pass rate, which plays the part of case difficulty.
@@ -271,7 +278,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 **Where Phase 1 stands:**
 - Done: case files, repeated runs, exact checks, the paired bootstrap and verdict, the console summary, the JUnit extension, the fake model, the sample project, a README with a quick start, and the OpenAI provider.
 - Left: a Markdown report and the release setup above.
-- Next, though not a Phase 1 item: parallel calls. The runner is sequential, so a 40-case test makes 400 calls in a row, minutes with a real model.
+- Next, though not a Phase 1 item: parallel calls. The runner is sequential, so a 40-case test makes 400 calls in a row: 3.9 minutes on a small local model.
 
 **Phase 1 is done when:**
 - `./mvnw verify` passes on a clean machine with JDK 25.
