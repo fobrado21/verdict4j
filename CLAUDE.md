@@ -300,6 +300,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 ## How to work here
 
 - **A test defines "done"** before the code. Tests ship with the change.
+- **Changes go through pull requests.** Work on a branch, open a PR with a clear description, and let CI pass on it. The owner reviews and merges; prefer "Create a merge commit", so each commit stays in the history.
 - **Code, comments, commits and docs are in English.**
 - **Write like a person, and keep it short.** Comments explain why, not what the code already says. No filler in comments, commit messages or docs.
 - When a decision is made, update this file in the same change.
