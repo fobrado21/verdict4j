@@ -160,6 +160,29 @@ class OpenAiModelTest {
         }
     }
 
+    // One OpenAiModel shared by parallel runs: the SDK's client is thread-safe, and so is ours.
+    @Test
+    void worksWithParallelCalls() {
+        List<Case> cases = IntStream.range(0, 12)
+                .mapToObj(i -> Case.of("order-" + i, "Where is order " + (4100 + i) + "?",
+                        Map.of("orderNumber", String.valueOf(4100 + i))))
+                .toList();
+        try (var server = new LocalOpenAiServer(request -> {
+            String input = request.body().get("messages").get(1).get("content").asText();
+            return Reply.content("Order " + input.replaceAll("\\D", "") + " ships today.");
+        })) {
+            OpenAiModel model = OpenAiModel.of(server.client(0), "test-model");
+
+            ExperimentResult result = Experiment.of(cases).withRuns(2).withConcurrency(6).compare(
+                    PromptUnderTest.of("a", model), PromptUnderTest.of("b", model),
+                    (c, reply) -> check(reply.run(c.input())).contains(c.expected("orderNumber")));
+
+            assertEquals(48, server.requests().size());
+            assertEquals(1.0, result.comparison().baselineMean());
+            assertEquals(1.0, result.comparison().candidateMean());
+        }
+    }
+
     // A failed call that the SDK gave up on must stop the comparison, never count as a wrong answer.
     @Test
     void aFailedCallStopsAComparison() {

@@ -21,7 +21,7 @@ import java.util.Set;
  *
  * <p>A version can be anything: a {@link PromptUnderTest}, a model, or your own pipeline. Each case
  * runs on the baseline, then the candidate, then again, so drift during a session hits both alike.
- * Instances are immutable.
+ * Runs go one at a time unless {@link #withConcurrency} says otherwise. Instances are immutable.
  */
 public final class Experiment {
 
@@ -29,11 +29,13 @@ public final class Experiment {
 
     private final List<Case> cases;
     private final int runs;
+    private final int concurrency;
     private final PairedBootstrap bootstrap;
 
-    private Experiment(List<Case> cases, int runs, PairedBootstrap bootstrap) {
+    private Experiment(List<Case> cases, int runs, int concurrency, PairedBootstrap bootstrap) {
         this.cases = cases;
         this.runs = runs;
+        this.concurrency = concurrency;
         this.bootstrap = bootstrap;
     }
 
@@ -53,7 +55,7 @@ public final class Experiment {
                 throw new IllegalArgumentException("two cases have the id \"" + c.id() + "\"");
             }
         }
-        return new Experiment(copy, DEFAULT_RUNS, new PairedBootstrap());
+        return new Experiment(copy, DEFAULT_RUNS, 1, new PairedBootstrap());
     }
 
     /** How many times each case runs on each version. The default is 5. */
@@ -61,12 +63,27 @@ public final class Experiment {
         if (runs < 1) {
             throw new IllegalArgumentException("runs must be at least 1, got " + runs);
         }
-        return new Experiment(cases, runs, bootstrap);
+        return new Experiment(cases, runs, concurrency, bootstrap);
+    }
+
+    /**
+     * How many runs may be in flight at once. The default, 1, runs them one after another.
+     *
+     * <p>Above 1, the {@link CaseRun} is called from several threads at the same time, so it must
+     * not share mutable state between calls; the {@link Model}s already have to be thread-safe.
+     * The result is the same either way: each run's outcome is kept in its own place, whichever call
+     * finishes first. Mind the provider's rate limits; its SDK retries the ones it hits.
+     */
+    public Experiment withConcurrency(int concurrency) {
+        if (concurrency < 1) {
+            throw new IllegalArgumentException("concurrency must be at least 1, got " + concurrency);
+        }
+        return new Experiment(cases, runs, concurrency, bootstrap);
     }
 
     /** The statistics settings: resamples, confidence level and seed. */
     public Experiment withBootstrap(PairedBootstrap bootstrap) {
-        return new Experiment(cases, runs, Objects.requireNonNull(bootstrap, "bootstrap"));
+        return new Experiment(cases, runs, concurrency, Objects.requireNonNull(bootstrap, "bootstrap"));
     }
 
     /**
@@ -78,7 +95,7 @@ public final class Experiment {
         Objects.requireNonNull(baseline, "baseline");
         Objects.requireNonNull(candidate, "candidate");
         Objects.requireNonNull(run, "run");
-        PairedScores scores = new RepeatedRuns(runs, bootstrap)
+        PairedScores scores = new RepeatedRuns(runs, bootstrap, concurrency)
                 .passFail(cases, c -> run.run(c, baseline), c -> run.run(c, candidate));
         Comparison comparison = bootstrap.compare(scores.baseline(), scores.candidate());
 

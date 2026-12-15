@@ -29,6 +29,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
  * and fails at the first failed check (any {@link AssertionError}); any other exception stops the
  * comparison. {@code @Cases} is already a {@code @Test}, so don't add one. {@code @BeforeEach}
  * and {@code @AfterEach} run once around all the runs, and every run shares one test instance.
+ * Runs go one at a time unless {@link #concurrency()} says otherwise.
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
@@ -47,11 +48,18 @@ public @interface Cases {
     int runs() default Experiment.DEFAULT_RUNS;
 
     /**
+     * How many runs may be in flight at once. The default, 1, runs them one after another. Above 1,
+     * the method is called from several threads at the same time on the same test instance, so it
+     * must not change shared state. The verdict is the same either way.
+     */
+    int concurrency() default 1;
+
+    /**
      * The verdicts that fail the test. By default none do: the verdict is printed and the test
      * passes, unless every run failed on both sides, which means the test itself is broken.
      *
      * <p>{@code failOn = Verdict.WORSE} fails on a confident regression. Expect an occasional false
-     * alarm: even with no real change, about 1 run in 30 comes out "worse" at 40 cases, and more
+     * alarm: even with no real change, about 1 test in 30 comes out "worse" at 40 cases, and more
      * with fewer cases. {@code failOn = {Verdict.WORSE, Verdict.CANT_TELL}} demands a confident
      * improvement.
      */

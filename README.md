@@ -99,7 +99,7 @@ void needsAKey() {
 
 Good to know:
 
-- Calls run one at a time for now, so a test with 40 cases makes 400 calls in a row.
+- Calls run one at a time unless you ask for more: `@Cases(value = "...", concurrency = 8)`, or `Experiment.withConcurrency(8)`. The verdict is the same either way. With more than one, your `@Cases` method runs on several threads at once, so it mustn't change shared state. How much faster it gets depends on the server: OpenAI serves calls in parallel, while a local Ollama answers one at a time unless `OLLAMA_NUM_PARALLEL` allows more.
 - The SDK retries timeouts, rate limits and server errors twice. A call that still fails stops the comparison, rather than counting as a wrong answer. Its default timeout is 10 minutes per call, so for long runs give the client more retries and less patience: `OpenAiModel.of(OpenAIOkHttpClient.builder().fromEnv().maxRetries(5).timeout(Duration.ofMinutes(2)).build(), "your-model")`.
 - An empty reply or a refusal is an answer: checks fail it, and the run scores 0. So does an answer cut off by a token limit, if the check needed the missing part.
 
@@ -159,7 +159,7 @@ It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. verdict4j n
 
 ## Status
 
-Early days. Done: case files, repeated runs, exact checks, the paired comparison, the JUnit extension and an OpenAI provider. Next: parallel calls, a Markdown report, then an AI judge and cost and latency per answer.
+Early days. Done: case files, repeated runs (in parallel if you like), exact checks, the paired comparison, the JUnit extension and an OpenAI provider. Next: a Markdown report, then an AI judge and cost and latency per answer.
 
 ## Building
 

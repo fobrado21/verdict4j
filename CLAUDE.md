@@ -90,6 +90,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | Java package | `io.github.fobrado21.verdict4j` (also the `Automatic-Module-Name` of the core jar) | Matches the groupId. Every other module adds a suffix, e.g. `.fake` or `.openai`. Two jars must never share a package, because that breaks on the module path. |
 | Modules | `verdict4j-bom`, `verdict4j-core`, `verdict4j-fake` (a published fake model), `verdict4j-junit` (the JUnit Jupiter extension) and `verdict4j-openai` (the first provider). The last three depend on core. | The fake lets someone try verdict4j without an API key. |
 | First provider | **OpenAI**, through the official OpenAI Java SDK (decided by the owner on 2026-12-14). Anthropic comes next, as its own module. | It also reaches OpenAI-compatible servers, local models included, so real runs can cost nothing. |
+| Retries | **verdict4j doesn't retry** (decided by the owner on 2026-12-14). A provider relies on its SDK's retries, and a call that still fails stops the comparison. The docs show client settings for long runs: more retries and a 2-minute timeout. | The OpenAI SDK retries twice by default, with backoff, on timeouts, connection errors and HTTP 408, 409, 429 and 5xx; its default timeout is 1 minute to connect and 10 minutes per request (both read from its bytecode). A second retry layer would multiply waits. The cost: once the SDK gives up, every paid call so far is lost. The Phase 2 response cache will make a rerun cost only the calls that never finished. |
 | Setup for users | Import `verdict4j-bom` once, then add modules without versions | As JUnit, Jackson and Testcontainers do. The BOM has no parent, so importing it brings none of our own versions (such as JUnit) into the user's build. |
 | Non-API code | Package-private while only one module uses it. If another verdict4j module needs it, it goes into `io.github.fobrado21.verdict4j.internal`: public, but with no compatibility promise and left out of the Javadoc. | Users only see what they should use, and modules can still share code. |
 | Verdict in JUnit | **Reported, not enforced, by default** (`@Cases(failOn = {})`, decided by the owner on 2026-12-13). `failOn = Verdict.WORSE` opts in. | With no real change, about 1 method in 30 at 40 cases still comes out "worse". With 20 such methods, about 45% of unchanged CI runs would go red, and a rerun often passes. The cost: by default, no regression turns the build red, and the verdict is only in the log. Phase 3 builds the real CI gate. |
@@ -100,10 +101,6 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | Open source | Yes, from the first commit | |
 
 **Open decisions (ask the owner):**
-- **Retries.** Shipped for now: verdict4j adds none, and a provider relies on its SDK's.
-  - The OpenAI SDK retries twice by default, with backoff, on timeouts, connection errors and HTTP 408, 409, 429 and 5xx. Its default timeout is 1 minute to connect and 10 minutes per request. Both were read from its bytecode.
-  - The cost: once the SDK gives up, the comparison stops and every paid call so far is lost. With the 10-minute timeout and a sequential runner, one hung call can stall a run for about 30 minutes (3 attempts).
-  - Recommended: keep it, document client settings for long runs (more retries, a 2-minute timeout), and let the Phase 2 response cache make a rerun cost only the calls that never finished.
 - **"Not worse by more than X points"** for model switches (use case 2). "Can't tell yet" isn't "safe to switch": the sample's switch prints an interval from -10.0 to +2.5 points. The real question is a margin check, which the three verdicts can't answer. Don't build it before Phase 4.
 - A small-sample correction for the interval: see the statistics rules below.
 
@@ -197,8 +194,13 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
   - `RepeatedRuns` and `Scorer` stay package-private engine parts behind it.
 - **Repeated runs** (`RepeatedRuns`, the engine behind `Experiment`):
   - Every case runs N times on each side, and the scores are averaged per case.
-  - Runs alternate baseline, candidate, baseline, …, so drift during a session hits both sides alike.
-  - The runner is sequential for now; it will get an executor when a real provider needs one.
+  - Runs are queued alternating baseline, candidate, baseline, …, so drift during a session hits both sides alike.
+  - **Concurrency** (`Experiment.withConcurrency(n)`, `@Cases(concurrency = n)`) defaults to 1: one run at a time. Above 1, a fixed pool of `n` daemon threads (plain Java 17, no virtual threads) takes the queue.
+    - Each run's outcome goes into its own slot (case × run × side), so the order calls finish in changes nothing. Tests show a parallel run gives exactly the sequential scores, failure reasons and summary, and on the fake model the same verdict.
+    - The first failure stops everything at once: an `ExecutorCompletionService` sees it as it happens, not in queue order, then `shutdownNow` drops queued runs and interrupts the ones in flight.
+    - Opt-in because above 1 the user's `CaseRun` (the `@Cases` method, on one shared test instance) runs on several threads at once. `Model`s already have to be thread-safe.
+    - The tests prove real overlap with a `CyclicBarrier` that opens only when `n` runs are in flight, and the failure test gives only one side a failing body, so the first failure to arrive is known.
+    - Measured on the owner's local Ollama (`qwen2.5-coder` 3B), 400 calls: 233 s one at a time, 231 s with 4 at once. That Ollama serves one request at a time, so the speedup depends on the server (`OLLAMA_NUM_PARALLEL` for Ollama); OpenAI serves calls in parallel.
   - **A run that couldn't happen stops the whole comparison** (`RunFailedException`). Examples are a failed model call or a mistake in a check. Such a run is never scored 0 and never dropped from one side only; either would bias the result. Retries are an open option.
   - **A failed check scores 0.** `RepeatedRuns.passFail` gives 1 if the body finishes and 0 at the first `AssertionError`, from our checks, AssertJ, JUnit or a Java `assert` (Surefire turns those on), and keeps its message. One body is one metric: the first failed check ends the run.
   - Outside `passFail`, an `AssertionError` from a scorer stops the comparison like any other exception, so a numeric score (such as a future 1–5 judge) never quietly becomes 0.
@@ -212,7 +214,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
     - The seeds now used (9 and 10) give the common outcome, and the test's comment says so.
   - The README numbers come from running the sample. Nothing checks them, so refresh them if the fake model or the summary changes.
 - **The JUnit extension** (`verdict4j-junit`, package `io.github.fobrado21.verdict4j.junit`):
-  - Public surface: `@Cases("cases/x.jsonl")` on a method `(Case c, V version)`, plus one `@Baseline` and one `@Candidate` method returning the versions (static or not, no parameters). The extension class itself is package-private.
+  - Public surface: `@Cases("cases/x.jsonl")` on a method `(Case c, V version)`, with `runs`, `concurrency` and `failOn`, plus one `@Baseline` and one `@Candidate` method returning the versions (static or not, no parameters). The extension class itself is package-private.
   - **How it works:** `@Cases` is meta-annotated with `@Test` and `@ExtendWith`. The extension's `InvocationInterceptor` skips JUnit's own call of the method and runs `Experiment`, calling the method once per case, run and version through `ReflectionSupport.invokeMethod`. That unwraps exceptions, so a failed check arrives as an `AssertionError`, and it works on package-private classes. Parameters are resolved as placeholder nulls for the skipped call.
     - So the whole comparison is **one test entry**. `@BeforeEach` runs once around all the runs, and every run shares one test instance.
   - Case files are found on the test classpath from its root: `cases/x.jsonl` is `src/test/resources/cases/x.jsonl`.
@@ -278,7 +280,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 **Where Phase 1 stands:**
 - Done: case files, repeated runs, exact checks, the paired bootstrap and verdict, the console summary, the JUnit extension, the fake model, the sample project, a README with a quick start, and the OpenAI provider.
 - Left: a Markdown report and the release setup above.
-- Next, though not a Phase 1 item: parallel calls. The runner is sequential, so a 40-case test makes 400 calls in a row: 3.9 minutes on a small local model.
+- Also done, though not a Phase 1 item: parallel calls (`concurrency`).
 
 **Phase 1 is done when:**
 - `./mvnw verify` passes on a clean machine with JDK 25.

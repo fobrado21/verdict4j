@@ -3,30 +3,49 @@ package io.github.fobrado21.verdict4j;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Runs every case several times on the baseline and on the candidate, averages each case's scores,
  * and compares the two sides. {@link Experiment} is the public way in.
  *
- * <p>Runs alternate between the sides, so a provider that slows down or changes during the session
- * affects both alike. A run that can't happen stops the whole comparison. Runs one call at a time
- * for now.
+ * <p>Runs are queued alternating between the sides, so a provider that slows down or changes during
+ * the session affects both alike. With a concurrency above 1 that many run at once, on daemon
+ * threads; each run's outcome has its own slot, so the order calls finish in changes nothing. A run
+ * that can't happen stops the whole comparison: nothing new starts, and runs in flight are
+ * interrupted.
  */
 final class RepeatedRuns {
 
+    private static final AtomicInteger THREADS = new AtomicInteger();
+
     private final int runs;
     private final PairedBootstrap bootstrap;
+    private final int concurrency;
 
     RepeatedRuns(int runs) {
-        this(runs, new PairedBootstrap());
+        this(runs, new PairedBootstrap(), 1);
     }
 
     RepeatedRuns(int runs, PairedBootstrap bootstrap) {
+        this(runs, bootstrap, 1);
+    }
+
+    RepeatedRuns(int runs, PairedBootstrap bootstrap, int concurrency) {
         if (runs < 1) {
             throw new IllegalArgumentException("runs must be at least 1, got " + runs);
         }
+        if (concurrency < 1) {
+            throw new IllegalArgumentException("concurrency must be at least 1, got " + concurrency);
+        }
         this.runs = runs;
         this.bootstrap = Objects.requireNonNull(bootstrap, "bootstrap");
+        this.concurrency = concurrency;
     }
 
     <C> Comparison compare(List<C> cases, Scorer<C> baseline, Scorer<C> candidate) {
@@ -54,17 +73,92 @@ final class RepeatedRuns {
 
     private <C> PairedScores run(List<C> cases, Trial<C> baseline, Trial<C> candidate) {
         Objects.requireNonNull(cases, "cases");
-        Side baselineSide = new Side(cases.size());
-        Side candidateSide = new Side(cases.size());
+        Outcome[][] baselineOutcomes = new Outcome[cases.size()][runs];
+        Outcome[][] candidateOutcomes = new Outcome[cases.size()][runs];
+        List<Runnable> plan = new ArrayList<>();
         for (int i = 0; i < cases.size(); i++) {
             C testCase = cases.get(i);
+            int index = i;
             for (int run = 1; run <= runs; run++) {
-                baselineSide.add(i, runOnce(baseline, "baseline", testCase, i, run));
-                candidateSide.add(i, runOnce(candidate, "candidate", testCase, i, run));
+                int slot = run - 1;
+                plan.add(() -> baselineOutcomes[index][slot] = runOnce(baseline, "baseline", testCase, index, slot + 1));
+                plan.add(() -> candidateOutcomes[index][slot] = runOnce(candidate, "candidate", testCase, index, slot + 1));
             }
         }
-        return new PairedScores(baselineSide.means(runs), candidateSide.means(runs),
-                baselineSide.failures(), candidateSide.failures());
+        if (concurrency == 1) {
+            plan.forEach(Runnable::run);
+        } else {
+            runInParallel(plan);
+        }
+        return new PairedScores(means(baselineOutcomes), means(candidateOutcomes),
+                failures(baselineOutcomes), failures(candidateOutcomes));
+    }
+
+    // Reacts to the first failure as it happens, not in queue order: every call after it would be
+    // paid for and thrown away. Future.get() makes each run's slot visible to this thread.
+    private void runInParallel(List<Runnable> plan) {
+        if (plan.isEmpty()) {
+            return;
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(concurrency, plan.size()), RepeatedRuns::newThread);
+        CompletionService<Void> finished = new ExecutorCompletionService<>(pool);
+        try {
+            for (Runnable run : plan) {
+                finished.submit(run, null);
+            }
+            for (int i = 0; i < plan.size(); i++) {
+                try {
+                    finished.take().get();
+                } catch (ExecutionException e) {
+                    Throwable cause = e.getCause();
+                    if (cause instanceof RuntimeException runtime) {
+                        throw runtime;
+                    }
+                    if (cause instanceof Error error) {
+                        throw error;
+                    }
+                    throw new IllegalStateException(cause);
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RunFailedException("the comparison was interrupted", e);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    // Daemon threads, so a call that never returns can't keep the JVM alive.
+    private static Thread newThread(Runnable task) {
+        Thread thread = new Thread(task, "verdict4j-run-" + THREADS.incrementAndGet());
+        thread.setDaemon(true);
+        return thread;
+    }
+
+    private double[] means(Outcome[][] outcomes) {
+        double[] means = new double[outcomes.length];
+        for (int i = 0; i < outcomes.length; i++) {
+            double sum = 0;
+            for (Outcome outcome : outcomes[i]) {
+                sum += outcome.score();
+            }
+            means[i] = sum / runs;
+        }
+        return means;
+    }
+
+    private static List<List<String>> failures(Outcome[][] outcomes) {
+        List<List<String>> failures = new ArrayList<>();
+        for (Outcome[] caseOutcomes : outcomes) {
+            List<String> reasons = new ArrayList<>();
+            for (Outcome outcome : caseOutcomes) {
+                if (outcome.failure() != null) {
+                    reasons.add(outcome.failure());
+                }
+            }
+            failures.add(List.copyOf(reasons));
+        }
+        return List.copyOf(failures);
     }
 
     private <C> Outcome runOnce(Trial<C> trial, String side, C testCase, int index, int run) {
@@ -110,35 +204,4 @@ final class RepeatedRuns {
 
     /** One run's score, and why it failed if it did. */
     private record Outcome(double score, String failure) {}
-
-    private static final class Side {
-        private final double[] sums;
-        private final List<List<String>> failures = new ArrayList<>();
-
-        Side(int cases) {
-            sums = new double[cases];
-            for (int i = 0; i < cases; i++) {
-                failures.add(new ArrayList<>());
-            }
-        }
-
-        void add(int index, Outcome outcome) {
-            sums[index] += outcome.score();
-            if (outcome.failure() != null) {
-                failures.get(index).add(outcome.failure());
-            }
-        }
-
-        double[] means(int runs) {
-            double[] means = new double[sums.length];
-            for (int i = 0; i < sums.length; i++) {
-                means[i] = sums[i] / runs;
-            }
-            return means;
-        }
-
-        List<List<String>> failures() {
-            return failures.stream().map(List::copyOf).toList();
-        }
-    }
 }

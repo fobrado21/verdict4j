@@ -15,6 +15,8 @@ import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -95,6 +97,16 @@ class VerdictExtensionTest {
         assertEquals(80, CountsRuns.CALLS.size());
         assertTrue(CountsRuns.CALLS.values().stream().allMatch(count -> count.get() == 3), CountsRuns.CALLS.toString());
         assertEquals(1, CountsRuns.BEFORE_EACH.get(), "@BeforeEach runs once around all the runs");
+    }
+
+    // The barrier opens only when four runs are in flight at once.
+    @Test
+    void runsCallsInParallelWhenAsked() {
+        RunsInParallel.MOST_AT_ONCE.set(0);
+
+        run(RunsInParallel.class).assertStatistics(stats -> stats.started(1).succeeded(1));
+
+        assertEquals(4, RunsInParallel.MOST_AT_ONCE.get());
     }
 
     @Test
@@ -287,6 +299,34 @@ class VerdictExtensionTest {
         @Cases(value = "cases/orders.jsonl", runs = 3)
         void counts(Case c, String version) {
             CALLS.computeIfAbsent(version + " " + c.id(), key -> new AtomicInteger()).incrementAndGet();
+        }
+    }
+
+    static class RunsInParallel {
+        static final AtomicInteger IN_FLIGHT = new AtomicInteger();
+        static final AtomicInteger MOST_AT_ONCE = new AtomicInteger();
+        static final CyclicBarrier FOUR_AT_ONCE = new CyclicBarrier(4);
+
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases(value = "cases/orders.jsonl", runs = 2, concurrency = 4)
+        void answers(Case c, String version) throws Exception {
+            MOST_AT_ONCE.accumulateAndGet(IN_FLIGHT.incrementAndGet(), Math::max);
+            try {
+                if (c.id().equals("order-1")) {
+                    FOUR_AT_ONCE.await(10, TimeUnit.SECONDS);
+                }
+            } finally {
+                IN_FLIGHT.decrementAndGet();
+            }
         }
     }
 

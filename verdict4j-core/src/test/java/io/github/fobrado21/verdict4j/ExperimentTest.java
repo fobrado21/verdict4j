@@ -188,8 +188,24 @@ class ExperimentTest {
     }
 
     @Test
+    void runningCallsInParallelGivesTheSameResult() {
+        CaseRun<String> run = (c, version) -> {
+            if (version.equals("old") && index(c) % 3 == 0) {
+                throw new AssertionError("fails on the old version");
+            }
+        };
+
+        ExperimentResult sequential = Experiment.of(CASES).compare("old", "new", run);
+        ExperimentResult parallel = Experiment.of(CASES).withConcurrency(6).compare("old", "new", run);
+
+        assertEquals(sequential.comparison(), parallel.comparison());
+        assertEquals(sequential.summary(), parallel.summary());
+    }
+
+    @Test
     void rejectsBadSettings() {
         assertThrows(IllegalArgumentException.class, () -> Experiment.of(CASES).withRuns(0));
+        assertThrows(IllegalArgumentException.class, () -> Experiment.of(CASES).withConcurrency(0));
         assertThrows(NullPointerException.class, () -> Experiment.of(null));
         assertThrows(NullPointerException.class, () -> Experiment.of(CASES).withBootstrap(null));
         assertThrows(NullPointerException.class, () -> Experiment.of(CASES).compare("a", "b", null));

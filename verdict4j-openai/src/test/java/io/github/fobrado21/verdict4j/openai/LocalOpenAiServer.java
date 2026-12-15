@@ -13,6 +13,8 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.Function;
 
 /**
@@ -80,6 +82,8 @@ final class LocalOpenAiServer implements AutoCloseable {
             throw new UncheckedIOException(e);
         }
         server.createContext("/", exchange -> handle(exchange, reply));
+        // Serves several requests at once, as a real server does, so parallel calls really overlap.
+        server.setExecutor(Executors.newFixedThreadPool(8));
         server.start();
     }
 
@@ -99,6 +103,7 @@ final class LocalOpenAiServer implements AutoCloseable {
     @Override
     public void close() {
         server.stop(0);
+        ((ExecutorService) server.getExecutor()).shutdownNow();
     }
 
     private void handle(HttpExchange exchange, Function<Request, Reply> reply) throws IOException {

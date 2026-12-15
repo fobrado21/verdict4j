@@ -1,14 +1,21 @@
 package io.github.fobrado21.verdict4j.fake;
 
+import static io.github.fobrado21.verdict4j.Checks.check;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.fobrado21.verdict4j.Case;
+import io.github.fobrado21.verdict4j.Experiment;
+import io.github.fobrado21.verdict4j.ExperimentResult;
 import io.github.fobrado21.verdict4j.Model;
 import io.github.fobrado21.verdict4j.ModelRequest;
+import io.github.fobrado21.verdict4j.PromptUnderTest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class FakeModelTest {
@@ -30,6 +37,27 @@ class FakeModelTest {
     private static final List<String> GOLDEN = List.of(
             "wrong", "wrong", "wrong", "right", "wrong", "wrong",
             "wrong", "right", "wrong", "wrong", "wrong", "wrong");
+
+    // The fake's answers depend on how often a request was asked, not on call order, so a parallel
+    // comparison must give exactly the sequential verdict.
+    @Test
+    void aParallelComparisonGivesTheSameResultAsASequentialOne() {
+        List<Case> cases = IntStream.range(0, 30)
+                .mapToObj(i -> Case.of("q-" + i, "question " + i, Map.of()))
+                .toList();
+
+        ExperimentResult sequential = compareOn(cases, 1);
+        ExperimentResult parallel = compareOn(cases, 8);
+
+        assertEquals(sequential.comparison(), parallel.comparison());
+    }
+
+    private static ExperimentResult compareOn(List<Case> cases, int concurrency) {
+        return Experiment.of(cases).withConcurrency(concurrency).compare(
+                PromptUnderTest.of("Old prompt.", FakeModel.of(11, 0.6)),
+                PromptUnderTest.of("New prompt.", FakeModel.of(12, 0.8)),
+                (c, reply) -> check(reply.run(c.input())).contains(FakeModel.RIGHT));
+    }
 
     @Test
     void passesAboutAsOftenAsConfigured() {

@@ -78,7 +78,8 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
 
         Experiment experiment;
         try {
-            experiment = Experiment.of(cases).withRuns(settings.get().runs());
+            experiment = Experiment.of(cases).withRuns(settings.get().runs())
+                    .withConcurrency(settings.get().concurrency());
         } catch (IllegalArgumentException e) {
             throw new ExtensionConfigurationException(settings.get().value() + ": " + e.getMessage(), e);
         }

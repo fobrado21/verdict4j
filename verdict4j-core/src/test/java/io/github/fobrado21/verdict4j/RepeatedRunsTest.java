@@ -8,10 +8,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
@@ -213,6 +218,77 @@ class RepeatedRunsTest {
 
         assertEquals("candidate run 1 of 2 failed for case 0", failure.getMessage());
         assertInstanceOf(StackOverflowError.class, failure.getCause());
+    }
+
+    // The barrier only opens when four runs are in flight at once, so this can't pass sequentially.
+    @Test
+    void runsUpToTheGivenNumberOfCallsAtOnce() {
+        AtomicInteger inFlight = new AtomicInteger();
+        AtomicInteger most = new AtomicInteger();
+        CyclicBarrier fourAtOnce = new CyclicBarrier(4);
+        Scorer.Body<String> body = input -> {
+            most.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
+            try {
+                if (input.equals("0")) {
+                    fourAtOnce.await(10, TimeUnit.SECONDS);
+                }
+            } finally {
+                inFlight.decrementAndGet();
+            }
+        };
+
+        PairedScores scores = new RepeatedRuns(2, new PairedBootstrap(), 4).passFail(CASES, body, body);
+
+        assertEquals(4, most.get());
+        assertTrue(Arrays.stream(scores.baseline()).allMatch(score -> score == 1), Arrays.toString(scores.baseline()));
+    }
+
+    // Each run lands in its own slot, so the order calls finish in can't change anything.
+    @Test
+    void parallelRunsGiveTheSameScoresAndReasonsAsSequentialOnes() {
+        Scorer.Body<String> body = input -> {
+            if (Integer.parseInt(input) % 3 == 0) {
+                throw new AssertionError("case " + input + " fails");
+            }
+        };
+
+        PairedScores sequential = new RepeatedRuns(3).passFail(CASES, body, input -> { });
+        PairedScores parallel = new RepeatedRuns(3, new PairedBootstrap(), 8).passFail(CASES, body, input -> { });
+
+        assertArrayEquals(sequential.baseline(), parallel.baseline());
+        assertArrayEquals(sequential.candidate(), parallel.candidate());
+        assertEquals(sequential.baselineFailures(), parallel.baselineFailures());
+    }
+
+    // A broken run must stop the rest at once: every call after it would be paid for and thrown away.
+    @Test
+    void aFailedRunInParallelStopsTheRestAndNamesTheCase() {
+        AtomicInteger started = new AtomicInteger();
+        CountDownLatch never = new CountDownLatch(1);
+        // Only the baseline fails, so the first failure to arrive is known: its run 1 of case 0.
+        Scorer.Body<String> failsOnCaseZero = input -> {
+            started.incrementAndGet();
+            if (input.equals("0")) {
+                throw new IOException("connection reset");
+            }
+            never.await();
+        };
+        Scorer.Body<String> waits = input -> {
+            started.incrementAndGet();
+            never.await();
+        };
+
+        RunFailedException failure = assertThrows(RunFailedException.class,
+                () -> new RepeatedRuns(5, new PairedBootstrap(), 2).passFail(CASES, failsOnCaseZero, waits));
+
+        assertEquals("baseline run 1 of 5 failed for case 0", failure.getMessage());
+        assertInstanceOf(IOException.class, failure.getCause());
+        assertTrue(started.get() < 10, started.get() + " runs started out of 200");
+    }
+
+    @Test
+    void rejectsAConcurrencyBelowOne() {
+        assertThrows(IllegalArgumentException.class, () -> new RepeatedRuns(1, new PairedBootstrap(), 0));
     }
 
     @Test
