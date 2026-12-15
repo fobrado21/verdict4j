@@ -12,9 +12,11 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.time.Duration;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 /**
@@ -74,8 +76,17 @@ final class LocalOpenAiServer implements AutoCloseable {
 
     private final HttpServer server;
     private final List<Request> requests = new CopyOnWriteArrayList<>();
+    private final Duration delay;
+    private final AtomicInteger inFlight = new AtomicInteger();
+    private final AtomicInteger peakInFlight = new AtomicInteger();
 
     LocalOpenAiServer(Function<Request, Reply> reply) {
+        this(reply, Duration.ZERO);
+    }
+
+    /** Waits {@code delay} before each reply, so calls that run in parallel really overlap. */
+    LocalOpenAiServer(Function<Request, Reply> reply, Duration delay) {
+        this.delay = delay;
         try {
             server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         } catch (IOException e) {
@@ -100,6 +111,11 @@ final class LocalOpenAiServer implements AutoCloseable {
         return requests;
     }
 
+    /** The most requests this server was handling at the same moment. */
+    int peakInFlight() {
+        return peakInFlight.get();
+    }
+
     @Override
     public void close() {
         server.stop(0);
@@ -107,7 +123,11 @@ final class LocalOpenAiServer implements AutoCloseable {
     }
 
     private void handle(HttpExchange exchange, Function<Request, Reply> reply) throws IOException {
+        peakInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
         try {
+            if (!delay.isZero()) {
+                Thread.sleep(delay.toMillis());
+            }
             byte[] body = exchange.getRequestBody().readAllBytes();
             Request request = new Request(exchange.getRequestURI().getPath(),
                     exchange.getRequestHeaders().getFirst("Authorization"), JSON.readTree(body));
@@ -120,7 +140,10 @@ final class LocalOpenAiServer implements AutoCloseable {
             }
             exchange.sendResponseHeaders(answer.status(), bytes.length);
             exchange.getResponseBody().write(bytes);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } finally {
+            inFlight.decrementAndGet();
             exchange.close();
         }
     }

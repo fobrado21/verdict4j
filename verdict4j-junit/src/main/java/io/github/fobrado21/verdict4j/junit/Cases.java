@@ -48,9 +48,11 @@ public @interface Cases {
     int runs() default Experiment.DEFAULT_RUNS;
 
     /**
-     * How many runs may be in flight at once. The default, 1, runs them one after another. Above 1,
-     * the method is called from several threads at the same time on the same test instance, so it
-     * must not change shared state. The verdict is the same either way.
+     * How many runs may be in flight at once. The default, 1, runs them one after another, on the
+     * test's own thread. Above 1, the method is called from several of verdict4j's threads at the
+     * same time on the same test instance, so it must not change shared state, and anything tied to
+     * the test's thread (a transaction, a security context, logging MDC) isn't there. The verdict is
+     * the same either way.
      */
     int concurrency() default 1;
 

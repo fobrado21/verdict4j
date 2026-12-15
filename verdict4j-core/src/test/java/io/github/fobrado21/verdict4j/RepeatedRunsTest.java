@@ -264,18 +264,32 @@ class RepeatedRunsTest {
     @Test
     void aFailedRunInParallelStopsTheRestAndNamesTheCase() {
         AtomicInteger started = new AtomicInteger();
+        AtomicInteger running = new AtomicInteger();
         CountDownLatch never = new CountDownLatch(1);
         // Only the baseline fails, so the first failure to arrive is known: its run 1 of case 0.
         Scorer.Body<String> failsOnCaseZero = input -> {
             started.incrementAndGet();
-            if (input.equals("0")) {
-                throw new IOException("connection reset");
+            running.incrementAndGet();
+            try {
+                if (input.equals("0")) {
+                    throw new IOException("connection reset");
+                }
+                never.await();
+            } finally {
+                running.decrementAndGet();
             }
-            never.await();
         };
         Scorer.Body<String> waits = input -> {
             started.incrementAndGet();
-            never.await();
+            running.incrementAndGet();
+            try {
+                never.await();
+            } catch (InterruptedException stopped) {
+                Thread.sleep(200); // like a call that takes a moment to wind down
+                throw stopped;
+            } finally {
+                running.decrementAndGet();
+            }
         };
 
         RunFailedException failure = assertThrows(RunFailedException.class,
@@ -284,6 +298,8 @@ class RepeatedRunsTest {
         assertEquals("baseline run 1 of 5 failed for case 0", failure.getMessage());
         assertInstanceOf(IOException.class, failure.getCause());
         assertTrue(started.get() < 10, started.get() + " runs started out of 200");
+        // Nothing may still run once the comparison has failed: in JUnit, @AfterEach comes next.
+        assertEquals(0, running.get(), "runs still going after the comparison failed");
     }
 
     @Test

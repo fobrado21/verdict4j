@@ -69,8 +69,10 @@ public final class Experiment {
     /**
      * How many runs may be in flight at once. The default, 1, runs them one after another.
      *
-     * <p>Above 1, the {@link CaseRun} is called from several threads at the same time, so it must
-     * not share mutable state between calls; the {@link Model}s already have to be thread-safe.
+     * <p>Above 1, the {@link CaseRun} is called from several of verdict4j's threads at the same time,
+     * so it must not share mutable state between calls, and anything tied to the caller's thread (a
+     * transaction, a security context, logging MDC) isn't there. The {@link Model}s already have to
+     * be thread-safe.
      * The result is the same either way: each run's outcome is kept in its own place, whichever call
      * finishes first. Mind the provider's rate limits; its SDK retries the ones it hits.
      */

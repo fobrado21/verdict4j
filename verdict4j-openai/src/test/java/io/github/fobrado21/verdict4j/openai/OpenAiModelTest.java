@@ -4,6 +4,7 @@ import static io.github.fobrado21.verdict4j.Checks.check;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.fobrado21.verdict4j.Case;
@@ -14,6 +15,7 @@ import io.github.fobrado21.verdict4j.PromptUnderTest;
 import io.github.fobrado21.verdict4j.RunFailedException;
 import io.github.fobrado21.verdict4j.Verdict;
 import io.github.fobrado21.verdict4j.openai.LocalOpenAiServer.Reply;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -170,13 +172,16 @@ class OpenAiModelTest {
         try (var server = new LocalOpenAiServer(request -> {
             String input = request.body().get("messages").get(1).get("content").asText();
             return Reply.content("Order " + input.replaceAll("\\D", "") + " ships today.");
-        })) {
+        }, Duration.ofMillis(50))) {
             OpenAiModel model = OpenAiModel.of(server.client(0), "test-model");
 
             ExperimentResult result = Experiment.of(cases).withRuns(2).withConcurrency(6).compare(
                     PromptUnderTest.of("a", model), PromptUnderTest.of("b", model),
                     (c, reply) -> check(reply.run(c.input())).contains(c.expected("orderNumber")));
 
+            // Proof the calls really overlapped through the SDK, not just that they all arrived.
+            assertTrue(server.peakInFlight() > 1, "at most " + server.peakInFlight() + " request at once");
+            System.out.println("peak requests in flight: " + server.peakInFlight());
             assertEquals(48, server.requests().size());
             assertEquals(1.0, result.comparison().baselineMean());
             assertEquals(1.0, result.comparison().candidateMean());

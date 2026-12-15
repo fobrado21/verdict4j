@@ -101,6 +101,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | Open source | Yes, from the first commit | |
 
 **Open decisions (ask the owner):**
+- **Should the summary say when the extra runs added nothing?** If every case is 0/N or N/N on both sides, the model answered the same each time, and N runs cost N times as much for no extra information. The owner's local model did exactly that at its default settings.
 - **"Not worse by more than X points"** for model switches (use case 2). "Can't tell yet" isn't "safe to switch": the sample's switch prints an interval from -10.0 to +2.5 points. The real question is a margin check, which the three verdicts can't answer. Don't build it before Phase 4.
 - A small-sample correction for the interval: see the statistics rules below.
 
@@ -176,6 +177,8 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
     - The sample's prompt change (repeat the order number), 20 cases × 3 runs: 85.0% → 100.0%, interval +0.0 to +30.0, "can't tell yet".
     - The same change, 40 cases × 5 runs: 87.5% → 100.0%, interval +2.5 to +22.5, "better". So more cases settled it, as designed.
     - Speed: about 0.58 s per call, so 400 calls took 3.9 minutes, one at a time.
+    - **At its default settings this model gave the same answer to the same prompt every time:** all 80 case-sides were 0/5 or 5/5, so the 5 runs per case measured nothing. Those first runs never exercised run-to-run noise.
+    - With `withSettings(p -> p.temperature(1.0))`, the first real use of settings, 20 of 80 case-sides were mixed (2/5 to 4/5). The verdict was still "better": 85.5% → 100.0%, interval +9.5 to +19.5.
     - The real OpenAI API itself (api.openai.com) hasn't been called yet.
 - **No unit test calls the network.**
 - **A fake model** gives answers with controlled noise. It is `FakeModel` in the published module `verdict4j-fake` (package `io.github.fobrado21.verdict4j.fake`), so users can try verdict4j without an API key.
@@ -197,10 +200,12 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
   - Runs are queued alternating baseline, candidate, baseline, …, so drift during a session hits both sides alike.
   - **Concurrency** (`Experiment.withConcurrency(n)`, `@Cases(concurrency = n)`) defaults to 1: one run at a time. Above 1, a fixed pool of `n` daemon threads (plain Java 17, no virtual threads) takes the queue.
     - Each run's outcome goes into its own slot (case × run × side), so the order calls finish in changes nothing. Tests show a parallel run gives exactly the sequential scores, failure reasons and summary, and on the fake model the same verdict.
-    - The first failure stops everything at once: an `ExecutorCompletionService` sees it as it happens, not in queue order, then `shutdownNow` drops queued runs and interrupts the ones in flight.
+    - The first failure stops everything at once: an `ExecutorCompletionService` sees it as it happens, not in queue order, then `shutdownNow` drops queued runs and interrupts the ones in flight. **It then waits up to 10 seconds for them to end**, so nothing runs on after the comparison fails; in JUnit, `@AfterEach` comes next on the same instance. The test makes an interrupted run take 200 ms to wind down; without the wait it failed 3 of 3 times.
+    - With concurrency 1 runs happen on the caller's thread; above 1, on verdict4j's. So thread-bound state (transactions, security context, MDC) is missing there, which matters in `@SpringBootTest`. The docs say so, and tell readers to raise the SDK's `maxRetries` along with concurrency.
     - Opt-in because above 1 the user's `CaseRun` (the `@Cases` method, on one shared test instance) runs on several threads at once. `Model`s already have to be thread-safe.
     - The tests prove real overlap with a `CyclicBarrier` that opens only when `n` runs are in flight, and the failure test gives only one side a failing body, so the first failure to arrive is known.
-    - Measured on the owner's local Ollama (`qwen2.5-coder` 3B), 400 calls: 233 s one at a time, 231 s with 4 at once. That Ollama serves one request at a time, so the speedup depends on the server (`OLLAMA_NUM_PARALLEL` for Ollama); OpenAI serves calls in parallel.
+    - **Overlap is proven through the real SDK:** `LocalOpenAiServer` delays each reply 50 ms and records the most requests in flight at once; at concurrency 6 it saw 6.
+    - **The speedup depends on the server.** On the owner's local Ollama (`qwen2.5-coder` 3B), 400 calls took 233 s one at a time and 231 s with 4 at once. Ollama's docs say `OLLAMA_NUM_PARALLEL` defaults to 1 on every backend but Apple's MLX, and a direct check agreed: 4 short calls took 1.46 s at once against 1.61 s in a row.
   - **A run that couldn't happen stops the whole comparison** (`RunFailedException`). Examples are a failed model call or a mistake in a check. Such a run is never scored 0 and never dropped from one side only; either would bias the result. Retries are an open option.
   - **A failed check scores 0.** `RepeatedRuns.passFail` gives 1 if the body finishes and 0 at the first `AssertionError`, from our checks, AssertJ, JUnit or a Java `assert` (Surefire turns those on), and keeps its message. One body is one metric: the first failed check ends the run.
   - Outside `passFail`, an `AssertionError` from a scorer stops the comparison like any other exception, so a numeric score (such as a future 1–5 judge) never quietly becomes 0.

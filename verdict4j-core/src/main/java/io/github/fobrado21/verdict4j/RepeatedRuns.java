@@ -8,6 +8,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -17,12 +18,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>Runs are queued alternating between the sides, so a provider that slows down or changes during
  * the session affects both alike. With a concurrency above 1 that many run at once, on daemon
  * threads; each run's outcome has its own slot, so the order calls finish in changes nothing. A run
- * that can't happen stops the whole comparison: nothing new starts, and runs in flight are
- * interrupted.
+ * that can't happen stops the whole comparison: nothing new starts, runs in flight are interrupted,
+ * and the comparison waits up to 10 seconds for them to end before it reports the failure.
  */
 final class RepeatedRuns {
 
     private static final AtomicInteger THREADS = new AtomicInteger();
+    private static final long STOP_WAIT_SECONDS = 10;
 
     private final int runs;
     private final PairedBootstrap bootstrap;
@@ -124,7 +126,19 @@ final class RepeatedRuns {
             Thread.currentThread().interrupt();
             throw new RunFailedException("the comparison was interrupted", e);
         } finally {
-            pool.shutdownNow();
+            stop(pool);
+        }
+    }
+
+    // Interrupts the runs still in flight and waits for them, so nothing of this comparison runs on
+    // after it returns or fails (in JUnit, @AfterEach comes next, on the same test instance). The
+    // wait is bounded: a call that ignores interrupts mustn't hold the failure back for long.
+    private static void stop(ExecutorService pool) {
+        pool.shutdownNow();
+        try {
+            pool.awaitTermination(STOP_WAIT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 

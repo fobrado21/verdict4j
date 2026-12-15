@@ -24,7 +24,8 @@ class JsonReplyTest {
         return PromptUnderTest.fromResource("prompts/json-v2.txt", StandInModels.jsonAssistant());
     }
 
-    @Cases("cases/orders.jsonl")
+    // Four calls at a time. The stand-in answers the same whatever the order, so the verdict doesn't change.
+    @Cases(value = "cases/orders.jsonl", concurrency = 4)
     void repliesWithJsonForTheRightOrder(Case c, PromptUnderTest reply) {
         check(reply.run(c.input()))
                 .isValidJson()
