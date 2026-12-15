@@ -56,11 +56,12 @@ public final class ExperimentResult {
      * </pre>
      *
      * <p>When the verdict is "worse", the cases that lost the most runs follow, each with the reason
-     * its first failed run gave.
+     * its first failed run gave. A note follows when no case varied between runs, since 1 run per
+     * case would then have given the same result for fewer calls.
      */
     public String summary() {
         StringBuilder text = new StringBuilder();
-        text.append(cases.size()).append(" cases, ").append(runs).append(" runs each\n");
+        text.append(cases.size()).append(" cases, ").append(runs).append(runs == 1 ? " run each\n" : " runs each\n");
         line(text, "baseline", percent(comparison.baselineMean()) + " of runs passed");
         line(text, "candidate", percent(comparison.candidateMean()) + " of runs passed");
         ConfidenceInterval interval = comparison.interval();
@@ -89,6 +90,11 @@ public final class ExperimentResult {
             text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "warning",
                     "every run failed on both sides, so the test itself is probably broken. First failure ("
                             + first.testCase().id() + "): " + firstReason(first.baselineFailures())));
+        } else if (runs > 1 && noCaseVaried()) {
+            // Then 1 run per case gives exactly these per-case scores, so exactly this verdict.
+            text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "note",
+                    "every case gave the same result on all " + runs + " runs, on both sides: 1 run per case "
+                            + "would have given this result with " + runs + " times fewer calls"));
         }
         return text.toString();
     }
@@ -96,6 +102,11 @@ public final class ExperimentResult {
     @Override
     public String toString() {
         return "ExperimentResult[" + cases.size() + " cases, " + runs + " runs, " + comparison.verdict() + "]";
+    }
+
+    private boolean noCaseVaried() {
+        return cases.stream().allMatch(c -> (c.baselinePassed() == 0 || c.baselinePassed() == runs)
+                && (c.candidatePassed() == 0 || c.candidatePassed() == runs));
     }
 
     private static String firstReason(List<String> failures) {

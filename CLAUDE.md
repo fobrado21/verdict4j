@@ -101,7 +101,6 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | Open source | Yes, from the first commit | |
 
 **Open decisions (ask the owner):**
-- **Should the summary say when the extra runs added nothing?** If every case is 0/N or N/N on both sides, the model answered the same each time, and N runs cost N times as much for no extra information. The owner's local model did exactly that at its default settings.
 - **"Not worse by more than X points"** for model switches (use case 2). "Can't tell yet" isn't "safe to switch": the sample's switch prints an interval from -10.0 to +2.5 points. The real question is a margin check, which the three verdicts can't answer. Don't build it before Phase 4.
 - A small-sample correction for the interval: see the statistics rules below.
 
@@ -194,6 +193,9 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
     - Both are final classes with package-private constructors, not records, so Phase 2 can add judge scores without breaking anyone.
   - `summary()` prints plain ASCII text: the pass rates, the change and its interval, the verdict, and a warning when every run failed on both sides.
     - Only under "worse", it also lists up to 3 cases that got worse, each with its first reason. At a high pass rate a case or two always loses a run, so under any other verdict that list would be noise.
+    - **A note when no case varied between runs** (every case 0/N or N/N on both sides, N > 1). Then 1 run per case gives exactly the same per-case scores, so exactly the same verdict, for N times fewer calls. The owner's local model did that at its default settings, so 80% of its calls bought nothing. Decided on 2026-12-14; the owner left the call to us ("for the good of the lib").
+      - Not with 1 run, and not when every run failed: the broken-test warning covers that.
+      - It's labelled `note`, not `warning`, because nothing is wrong.
   - `RepeatedRuns` and `Scorer` stay package-private engine parts behind it.
 - **Repeated runs** (`RepeatedRuns`, the engine behind `Experiment`):
   - Every case runs N times on each side, and the scores are averaged per case.

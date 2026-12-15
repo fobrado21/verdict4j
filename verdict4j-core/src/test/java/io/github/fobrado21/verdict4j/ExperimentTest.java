@@ -136,7 +136,44 @@ class ExperimentTest {
                 baseline   100.0% of runs passed
                 candidate  100.0% of runs passed
                 change     +0.0 points, 95% interval +0.0 to +0.0
-                verdict    can't tell yet""", result.summary());
+                verdict    can't tell yet
+                note       every case gave the same result on all 3 runs, on both sides: 1 run per case would \
+                have given this result with 3 times fewer calls""", result.summary());
+    }
+
+    // A model that answers the same every time makes the extra runs pure cost. Then the per-case
+    // scores, and so the verdict, are exactly what 1 run would have given.
+    @Test
+    void notesWhenNoCaseVariedBetweenRuns() {
+        ExperimentResult result = Experiment.of(CASES).compare("old", "new", (c, version) -> {
+            if (version.equals("old") && index(c) >= 5) {
+                throw new AssertionError("always fails on the old version");
+            }
+        });
+
+        assertTrue(result.summary().endsWith("\nnote       every case gave the same result on all 5 runs, on both "
+                + "sides: 1 run per case would have given this result with 5 times fewer calls"), result.summary());
+    }
+
+    @Test
+    void saysNothingWhenRunsVaried() {
+        Map<String, Integer> runsSoFar = new HashMap<>();
+        ExperimentResult result = Experiment.of(CASES).withRuns(2).compare("old", "new", (c, version) -> {
+            int run = runsSoFar.merge(version + c.id(), 1, Integer::sum);
+            if (c.id().equals("c-4") && run == 1) {
+                throw new AssertionError("fails only the first time");
+            }
+        });
+
+        assertFalse(result.summary().contains("\nnote"), result.summary());
+    }
+
+    @Test
+    void saysNothingWithASingleRun() {
+        ExperimentResult result = Experiment.of(CASES).withRuns(1).compare("old", "new", (c, version) -> { });
+
+        assertFalse(result.summary().contains("\nnote"), result.summary());
+        assertTrue(result.summary().startsWith("20 cases, 1 run each\n"), result.summary());
     }
 
     @Test
@@ -151,7 +188,7 @@ class ExperimentTest {
 
         String summary = result.summary();
         assertEquals(Verdict.WORSE, result.comparison().verdict());
-        assertTrue(summary.endsWith("""
+        assertTrue(summary.contains("""
                 verdict    worse
                 got worse  c-3: 2/2 -> 0/2 runs passed (expected the answer to contain "order 3". Answer: "Sorry, no idea.")
                            c-5: 2/2 -> 0/2 runs passed (expected the answer to contain "order 5". Answer: "Sorry, no idea.")
@@ -174,17 +211,20 @@ class ExperimentTest {
         });
 
         assertEquals(Verdict.BETTER, result.comparison().verdict());
-        assertTrue(result.summary().endsWith("verdict    better"), result.summary());
+        assertTrue(result.summary().contains("\nverdict    better"), result.summary());
+        assertFalse(result.summary().contains("got worse"), result.summary());
     }
 
+    // A broken test gets the warning, not a note about runs that never varied.
     @Test
     void theSummaryWarnsWhenEveryRunFailed() {
-        ExperimentResult result = Experiment.of(CASES).withRuns(1).compare("old", "new", (c, version) -> {
+        ExperimentResult result = Experiment.of(CASES).withRuns(3).compare("old", "new", (c, version) -> {
             throw new AssertionError("misspelt expected value");
         });
 
         assertTrue(result.summary().endsWith("\nwarning    every run failed on both sides, so the test itself is "
                 + "probably broken. First failure (c-0): misspelt expected value"), result.summary());
+        assertFalse(result.summary().contains("\nnote"), result.summary());
     }
 
     @Test

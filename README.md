@@ -60,6 +60,8 @@ verdict4j: SupportReplyTest.repeatsTheOrderNumber
   verdict    better
 ```
 
+If no case varied between runs, as happens with a model that answers the same way every time, a note says that 1 run per case would have given the same result for fewer calls.
+
 By default the verdict is reported and the test passes. `@Cases(value = "...", failOn = Verdict.WORSE)` makes a confident regression fail it. Expect the occasional false alarm: with no real change and 40 cases, about 1 test in 30 still comes out "worse".
 
 [samples/support-reply](samples/support-reply) is a complete project that runs without an API key, on stand-in models.
