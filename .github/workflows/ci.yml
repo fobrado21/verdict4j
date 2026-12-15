@@ -39,8 +39,11 @@ jobs:
       # downloading everything from Maven Central at once, which gets rate limited (HTTP 429).
       - uses: actions/cache@v6
         with:
-          path: ~/.m2/repository
-          key: maven-${{ matrix.junit }}-${{ hashFiles('**/pom.xml') }}
+          # The wrapper's Maven download too: fetching it is one more request Central can refuse.
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: maven-${{ matrix.junit }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
           restore-keys: |
             maven-${{ matrix.junit }}-
             maven-
