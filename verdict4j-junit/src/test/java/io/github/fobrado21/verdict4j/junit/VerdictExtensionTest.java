@@ -200,10 +200,10 @@ class VerdictExtensionTest {
 
         String report = Files.readString(file);
         assertTrue(report.startsWith("# verdict4j report\n"), report);
-        int better = report.indexOf("| BetterCandidate\\.answersWithTheOrderNumber |");
-        int same = report.indexOf("| SameVersions\\.answersWithTheOrderNumber |");
+        int better = report.indexOf("| `BetterCandidate.answersWithTheOrderNumber` |");
+        int same = report.indexOf("| `SameVersions.answersWithTheOrderNumber` |");
         assertTrue(better > 0 && same > better, report);
-        assertTrue(report.contains("## BetterCandidate\\.answersWithTheOrderNumber\n\n✅ **better**"), report);
+        assertTrue(report.contains("## `BetterCandidate.answersWithTheOrderNumber`\n\n✅ **better**"), report);
     }
 
     // Writing a report must never turn a passing comparison into a failing test.

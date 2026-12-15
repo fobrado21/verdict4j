@@ -31,9 +31,9 @@ class MarkdownReportTest {
 
                 | Comparison | Baseline | Candidate | Change | Interval | Verdict |
                 |---|---:|---:|---:|---|---|
-                | Second\\.better | 50.0% | 100.0% | +50.0 |"""), markdown);
+                | `Second.better` | 50.0% | 100.0% | +50.0 |"""), markdown);
         assertTrue(markdown.contains("""
-                | First\\.same | 100.0% | 100.0% | +0.0 | +0.0 to +0.0 (95%) | ⚪ can't tell yet |
+                | `First.same` | 100.0% | 100.0% | +0.0 | +0.0 to +0.0 (95%) | ⚪ can't tell yet |
                 """), markdown);
         assertTrue(markdown.contains("| ✅ better |\n"), markdown);
         assertTrue(markdown.contains("""
@@ -49,7 +49,7 @@ class MarkdownReportTest {
 
         assertTrue(markdown.contains("""
 
-                ## Orders\\.same
+                ## `Orders.same`
 
                 ⚪ **can't tell yet**: 100.0% → 100.0% of runs passed (+0.0 points, 95% interval +0.0 to +0.0), \
                 on 20 cases with 3 runs each.
@@ -72,9 +72,9 @@ class MarkdownReportTest {
 
         String markdown = MarkdownReport.render(Map.of("Orders.broken", broken));
 
-        // Our own words aren't escaped; the case id and the reason, which come from outside, are.
+        // Our own words are plain; the case id and the reason, which come from outside, are code.
         assertTrue(markdown.contains("\n> **Warning:** every run failed on both sides, so the test itself is probably "
-                + "broken. First failure (c\\-0): misspelt expected value\n"), markdown);
+                + "broken. First failure (`c-0`): `misspelt expected value`\n"), markdown);
         assertFalse(markdown.contains("**Note:**"), markdown);
     }
 
@@ -95,7 +95,7 @@ class MarkdownReportTest {
 
                 | Case | Baseline | Candidate | Why the candidate failed (first time) |
                 |---|---:|---:|---|
-                | c\\-1 | 2/2 | 0/2 | expected the answer to contain \\"order 1\\"\\. Answer\\: \\"Sorry\\.\\" |
+                | `c-1` | 2/2 | 0/2 | `expected the answer to contain "order 1". Answer: "Sorry."` |
                 """), markdown);
         assertEquals(1, count(markdown, "Cases that got worse"), "only the worse comparison lists them");
     }
@@ -110,18 +110,20 @@ class MarkdownReportTest {
 
                 | Case | Baseline | Candidate | Why the candidate failed (first time) |
                 |---|---:|---:|---|
-                | c\\-0 | 3/3 | 3/3 |  |
-                | c\\-1 | 0/3 | 3/3 |  |
+                | `c-0` | 3/3 | 3/3 |  |
+                | `c-1` | 0/3 | 3/3 |  |
                 """), markdown);
-        assertTrue(markdown.contains("| c\\-19 | 0/3 | 3/3 |  |\n\n</details>\n"), markdown);
+        assertTrue(markdown.contains("| `c-19` | 0/3 | 3/3 |  |\n\n</details>\n"), markdown);
     }
 
     // The report quotes model answers, which nobody controls, and Phase 3 posts it on pull requests.
-    // Whatever a model writes must show up as plain text: no images, links, HTML or broken tables.
+    // Backslashes aren't enough there: GitHub still turned "@name", "#1" and email addresses into
+    // live mentions and links (checked through its Markdown API). Inside a code span it does none of
+    // that, and HTML stays literal, so everything from outside goes into one.
     @Test
-    void escapesEverythingAModelWrote() {
-        String nasty = "<img src=x onerror=alert(1)> [click](http://evil.example) www.evil.example **bold** `code` "
-                + "| pipe\nnew line &amp; #heading";
+    void putsEverythingAModelWroteInACodeSpan() {
+        String nasty = "<img src=x onerror=alert(1)> [click](http://evil.example) @someone #1 a@b.example `code` "
+                + "| pipe\nnew line";
         ExperimentResult result = Experiment.of(CASES).withRuns(1).compare("old", "new", (c, version) -> {
             if (version.equals("new") && c.id().equals("c-5")) {
                 throw new AssertionError(nasty);
@@ -130,16 +132,44 @@ class MarkdownReportTest {
 
         String markdown = MarkdownReport.render(Map.of("Orders.nasty", result));
 
-        // The escaped form "\\<img" is plain text; only a "<" with no backslash before it would be HTML.
-        assertFalse(java.util.regex.Pattern.compile("(?<!\\\\)<img").matcher(markdown).find(), markdown);
-        assertFalse(markdown.contains("](http"), markdown);
-        assertFalse(markdown.contains("www.evil"), markdown);
-        assertFalse(markdown.contains("**bold**"), markdown);
-        assertFalse(markdown.contains("&amp;"), markdown);
-        String row = markdown.lines().filter(line -> line.startsWith("| c\\-5 |")).findFirst().orElseThrow();
+        String row = markdown.lines().filter(line -> line.startsWith("| `c-5` |")).findFirst().orElseThrow();
+        assertEquals("| `c-5` | 1/1 | 0/1 | ``<img src=x onerror=alert(1)> [click](http://evil.example) @someone #1 "
+                + "a@b.example `code` \\| pipe new line`` |", row);
         assertEquals(5, unescapedPipes(row), row);
-        assertTrue(row.contains("\\<img src\\=x onerror\\=alert\\(1\\)\\> \\[click\\]\\(http\\:"), row);
-        assertTrue(row.contains("\\| pipe new line \\&amp\\; \\#heading |"), row);
+    }
+
+    @Test
+    void codeSpansOutlastTheBackticksInside() {
+        assertEquals("`plain`", MarkdownReport.code("plain"));
+        assertEquals("``a ` b``", MarkdownReport.code("a ` b"));
+        assertEquals("```a `` b```", MarkdownReport.code("a `` b"));
+        assertEquals("`` `starts ``", MarkdownReport.code("`starts"));
+        assertEquals("`one two`", MarkdownReport.code("one\ntwo"));
+        assertEquals("", MarkdownReport.code(""));
+    }
+
+    // A table cell ends at a pipe, even inside a code span, unless the pipe has a backslash. The
+    // cell takes the backslash away again, so the reader sees the text as it was.
+    @Test
+    void escapesPipesOnlyInsideATable() {
+        assertEquals("`a | b`", MarkdownReport.code("a | b"));
+        assertEquals("`a \\| b`", MarkdownReport.cell("a | b"));
+        assertEquals("`a \\\\| b`", MarkdownReport.cell("a \\| b"));
+    }
+
+    // AssertJ and JUnit messages can be long diffs; a pull request comment has a size limit.
+    @Test
+    void capsLongReasons() {
+        ExperimentResult result = Experiment.of(CASES).withRuns(1).compare("old", "new", (c, version) -> {
+            if (version.equals("new") && c.id().equals("c-5")) {
+                throw new AssertionError("x".repeat(1_000));
+            }
+        });
+
+        String row = MarkdownReport.render(Map.of("A.long", result)).lines()
+                .filter(line -> line.startsWith("| `c-5` |")).findFirst().orElseThrow();
+
+        assertEquals("| `c-5` | 1/1 | 0/1 | `" + "x".repeat(300) + "…` |", row);
     }
 
     @Test
