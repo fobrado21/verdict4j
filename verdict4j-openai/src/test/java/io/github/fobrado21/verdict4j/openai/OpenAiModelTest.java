@@ -64,6 +64,17 @@ class OpenAiModelTest {
         }
     }
 
+    // Compatible servers (a local model, say) often leave out fields OpenAI always sends.
+    @Test
+    void readsAMinimalReplyFromACompatibleServer() {
+        try (var server = new LocalOpenAiServer(request -> Reply.minimal("Order 4101 ships today."))) {
+            String answer = OpenAiModel.of(server.client(0), "local").generate(ModelRequest.of("", "x")).text();
+
+            assertEquals("Order 4101 ships today.", answer);
+        }
+    }
+
+    // An empty reply is an answer: checks fail it, so it scores 0 rather than stopping the run.
     @Test
     void noContentIsAnEmptyAnswer() {
         try (var server = new LocalOpenAiServer(request -> Reply.content(null))) {

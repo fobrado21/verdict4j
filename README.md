@@ -88,7 +88,20 @@ Model cooler = model.withSettings(p -> p.temperature(0.2)); // compare settings 
 
 It uses the Chat Completions API, which OpenAI-compatible servers speak as well. Set `OPENAI_BASE_URL` (for Ollama, `http://localhost:11434/v1`) and `OPENAI_API_KEY` to any value, and the runs cost nothing.
 
-Calls run one at a time for now, so a test with 40 cases makes 400 calls in a row. The SDK retries timeouts, rate limits and server errors twice; a call that still fails stops the comparison rather than counting as a wrong answer. Give the client more retries for long runs: `OpenAiModel.of(OpenAIOkHttpClient.builder().fromEnv().maxRetries(5).build(), "your-model")`.
+Real calls cost money, so make those tests opt-in, and they're skipped otherwise:
+
+```java
+@BeforeEach
+void needsAKey() {
+    assumeTrue(System.getenv("OPENAI_API_KEY") != null, "no OpenAI key");
+}
+```
+
+Good to know:
+
+- Calls run one at a time for now, so a test with 40 cases makes 400 calls in a row.
+- The SDK retries timeouts, rate limits and server errors twice. A call that still fails stops the comparison, rather than counting as a wrong answer. Its default timeout is 10 minutes per call, so for long runs give the client more retries and less patience: `OpenAiModel.of(OpenAIOkHttpClient.builder().fromEnv().maxRetries(5).timeout(Duration.ofMinutes(2)).build(), "your-model")`.
+- An empty reply or a refusal is an answer: checks fail it, and the run scores 0. So does an answer cut off by a token limit, if the check needed the missing part.
 
 A version doesn't have to be a prompt. `@Baseline` and `@Candidate` can return a model, or your whole pipeline; the `@Cases` method takes whatever they return.
 
@@ -126,9 +139,23 @@ verdict4j isn't on Maven Central yet. Until it is, build it with `./mvnw install
 </dependencies>
 ```
 
-For OpenAI, add `verdict4j-openai` as well.
+For OpenAI, add `verdict4j-openai` and the OpenAI SDK, unless your project already has the SDK (directly, or through Spring AI, say):
 
-It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. The core has no dependencies, and the extension uses the JUnit you already have. `verdict4j-openai` brings the OpenAI SDK (5.4) into your tests only; if your project already uses SDK 3.x to 5.x, it keeps its own.
+```xml
+<dependency>
+  <groupId>io.github.fobrado21</groupId>
+  <artifactId>verdict4j-openai</artifactId>
+  <scope>test</scope>
+</dependency>
+<dependency>
+  <groupId>com.openai</groupId>
+  <artifactId>openai-java</artifactId>
+  <version>5.4.0</version>
+  <scope>test</scope>
+</dependency>
+```
+
+It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. verdict4j never changes the versions your application runs with: the core has no dependencies, and the extension and the OpenAI provider use the JUnit and the SDK you already have. The provider runs on OpenAI SDK 3.x to 5.x.
 
 ## Status
 

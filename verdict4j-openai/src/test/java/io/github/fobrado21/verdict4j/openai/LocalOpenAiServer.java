@@ -37,6 +37,14 @@ final class LocalOpenAiServer implements AutoCloseable {
             return new Reply(status, "{\"error\": {\"message\": \"try again\", \"type\": \"server_error\"}}", null);
         }
 
+        /** The least a compatible server might send: no refusal, logprobs, usage or created time. */
+        static Reply minimal(String content) {
+            return new Reply(200, """
+                    {"id": "1", "object": "chat.completion", "model": "local",
+                     "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": %s}}]}
+                    """.formatted(quote(content)), null);
+        }
+
         static Reply rateLimited() {
             return new Reply(429, "{\"error\": {\"message\": \"slow down\", \"type\": \"rate_limit\"}}", "10");
         }

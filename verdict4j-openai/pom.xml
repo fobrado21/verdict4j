@@ -15,6 +15,7 @@
   <description>Runs verdict4j against OpenAI, or any OpenAI-compatible server, through the official OpenAI Java SDK.</description>
 
   <properties>
+    <!-- What we compile and test against. Users bring their own; see the dependency below. -->
     <openai.version>5.4.0</openai.version>
   </properties>
 
@@ -24,10 +25,15 @@
       <artifactId>verdict4j-core</artifactId>
       <version>${project.version}</version>
     </dependency>
+    <!-- Provided, like JUnit in verdict4j-junit: a project that already has the SDK (directly, or
+         through Spring AI, say) keeps its own version in production. As a compile dependency, ours
+         replaced Spring AI's 4.17.0 with 5.4.0, depending on declaration order. The code runs on
+         SDK 3.x to 5.x. -->
     <dependency>
       <groupId>com.openai</groupId>
       <artifactId>openai-java</artifactId>
       <version>${openai.version}</version>
+      <scope>provided</scope>
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>

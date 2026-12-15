@@ -18,7 +18,8 @@ jobs:
         include:
           # 17 is the oldest Java we support, 25 is what releases are built with. Releases compile
           # against the oldest JUnit we support (5.10.5); the last job proves the newest JUnit too.
-          # The first job also runs the OpenAI module on the oldest SDK we support (3.0.0).
+          # Each job also reruns the OpenAI module's tests, without recompiling, on the SDK version
+          # given: the first job on the oldest we support (3.0.0).
           - java: '17'
             junit: '5.10.5'
             openai: '3.0.0'
@@ -43,6 +44,9 @@ jobs:
           restore-keys: |
             maven-${{ matrix.junit }}-
             maven-
-      - run: ./mvnw -B -ntp install -Djunit.version=${{ matrix.junit }} -Dopenai.version=${{ matrix.openai }}
+      - run: ./mvnw -B -ntp install -Djunit.version=${{ matrix.junit }}
+      # The jar is built against SDK 5.4, but users bring their own SDK. surefire:test reruns the
+      # tests on the compiled classes with another SDK on the classpath: a real binary check.
+      - run: ./mvnw -B -ntp surefire:test -pl verdict4j-openai -Djunit.version=${{ matrix.junit }} -Dopenai.version=${{ matrix.openai }}
       # The sample is built like any outside project: no parent, the BOM, its own JUnit (6.0.3).
       - run: ./mvnw -B -ntp -f samples/support-reply/pom.xml verify
