@@ -30,6 +30,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
  * comparison. {@code @Cases} is already a {@code @Test}, so don't add one. {@code @BeforeEach}
  * and {@code @AfterEach} run once around all the runs, and every run shares one test instance.
  * Runs go one at a time unless {@link #concurrency()} says otherwise.
+ *
+ * <p>Every comparison in the run also goes into one Markdown report, {@code target/verdict4j/report.md}
+ * by default. The JUnit configuration parameter {@code verdict4j.report.file} moves it, and an empty
+ * value turns it off.
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)

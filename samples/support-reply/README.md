@@ -32,6 +32,8 @@ verdict4j: SupportReplyTest.repeatsTheOrderNumber
   verdict    better
 ```
 
+The same results, as Markdown with every case listed, land in `target/verdict4j/report.md`.
+
 The stand-ins are seeded, so you get the same numbers every time. A real model gives slightly different numbers on every run; that's the point of the interval.
 
 "Can't tell yet" for the model switch doesn't mean "safe to switch". Its interval runs from -10.0 to +2.5 points, so the smaller model could still be up to 10 points worse. More cases would narrow that.

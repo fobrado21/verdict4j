@@ -11,9 +11,13 @@ import io.github.fobrado21.verdict4j.PromptUnderTest;
 import io.github.fobrado21.verdict4j.RunFailedException;
 import io.github.fobrado21.verdict4j.Verdict;
 import io.github.fobrado21.verdict4j.fake.FakeModel;
+import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
@@ -21,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.extension.ExtensionConfigurationException;
 import org.junit.jupiter.api.extension.ParameterResolutionException;
 import org.junit.platform.engine.TestExecutionResult;
@@ -181,6 +186,43 @@ class VerdictExtensionTest {
         assertInstanceOf(ParameterResolutionException.class, failure);
         assertEquals("answers must take two parameters, the case and the version, as in "
                 + "answers(Case c, PromptUnderTest reply)", failure.getMessage());
+    }
+
+    // One report for the whole run, sorted by title, so it reads the same whatever order tests ran in.
+    @Test
+    void writesOneMarkdownReportForTheWholeRun(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("reports/verdict4j.md");
+
+        EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", file.toString())
+                .selectors(selectClass(SameVersions.class), selectClass(BetterCandidate.class))
+                .execute().testEvents().assertStatistics(stats -> stats.started(2).succeeded(2));
+
+        String report = Files.readString(file);
+        assertTrue(report.startsWith("# verdict4j report\n"), report);
+        int better = report.indexOf("| BetterCandidate\\.answersWithTheOrderNumber |");
+        int same = report.indexOf("| SameVersions\\.answersWithTheOrderNumber |");
+        assertTrue(better > 0 && same > better, report);
+        assertTrue(report.contains("## BetterCandidate\\.answersWithTheOrderNumber\n\n✅ **better**"), report);
+    }
+
+    // Writing a report must never turn a passing comparison into a failing test.
+    @Test
+    void aReportThatCannotBeWrittenDoesNotFailTheTest(@TempDir Path dir) throws IOException {
+        Path aFile = Files.writeString(dir.resolve("a-file"), "not a folder");
+
+        EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", aFile.resolve("report.md").toString())
+                .selectors(selectClass(SameVersions.class))
+                .execute().testEvents().assertStatistics(stats -> stats.started(1).succeeded(1));
+    }
+
+    @Test
+    void theReportGoesToTargetByDefaultAndAnEmptySettingTurnsItOff() {
+        assertEquals(Optional.of(Path.of("target/verdict4j/report.md")), VerdictExtension.reportFile(Optional.empty()));
+        assertEquals(Optional.of(Path.of("out/r.md")), VerdictExtension.reportFile(Optional.of("out/r.md")));
+        assertEquals(Optional.empty(), VerdictExtension.reportFile(Optional.of("")));
+        assertEquals(Optional.empty(), VerdictExtension.reportFile(Optional.of("  ")));
     }
 
     // --- Fixtures -------------------------------------------------------------------------------

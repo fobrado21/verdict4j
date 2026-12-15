@@ -53,3 +53,6 @@ jobs:
       - run: ./mvnw -B -ntp surefire:test -pl verdict4j-openai -Djunit.version=${{ matrix.junit }} -Dopenai.version=${{ matrix.openai }}
       # The sample is built like any outside project: no parent, the BOM, its own JUnit (6.0.3).
       - run: ./mvnw -B -ntp -f samples/support-reply/pom.xml verify
+      # Puts the sample's Markdown report on the run's summary page, so every change shows one.
+      - if: matrix.junit == '6.1.3'
+        run: cat samples/support-reply/target/verdict4j/report.md >> "$GITHUB_STEP_SUMMARY"

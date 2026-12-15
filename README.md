@@ -62,6 +62,8 @@ verdict4j: SupportReplyTest.repeatsTheOrderNumber
 
 If no case varied between runs, as happens with a model that answers the same way every time, a note says that 1 run per case would have given the same result for fewer calls.
 
+A Markdown report of every comparison in the run goes to `target/verdict4j/report.md`: an overview table, then each comparison with its cases. It escapes everything the model wrote, so it's safe to paste into a pull request. Set `verdict4j.report.file` in `src/test/resources/junit-platform.properties` to move it, or to an empty value to turn it off. Without JUnit, `MarkdownReport.render(results)` gives the same text.
+
 By default the verdict is reported and the test passes. `@Cases(value = "...", failOn = Verdict.WORSE)` makes a confident regression fail it. Expect the occasional false alarm: with no real change and 40 cases, about 1 test in 30 still comes out "worse".
 
 [samples/support-reply](samples/support-reply) is a complete project that runs without an API key, on stand-in models.
@@ -164,7 +166,7 @@ It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. verdict4j n
 
 ## Status
 
-Early days. Done: case files, repeated runs (in parallel if you like), exact checks, the paired comparison, the JUnit extension and an OpenAI provider. Next: a Markdown report, then an AI judge and cost and latency per answer.
+Early days. Done: case files, repeated runs (in parallel if you like), exact checks, the paired comparison, the JUnit extension, an OpenAI provider and a Markdown report. Next: the first release, then an AI judge and cost and latency per answer.
 
 ## Building
 

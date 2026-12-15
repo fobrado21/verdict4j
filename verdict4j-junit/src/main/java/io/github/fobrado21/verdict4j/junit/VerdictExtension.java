@@ -12,6 +12,7 @@ import java.io.UncheckedIOException;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -37,6 +38,11 @@ import org.opentest4j.TestAbortedException;
 final class VerdictExtension implements ParameterResolver, InvocationInterceptor {
 
     private static final String REPORT_KEY = "verdict4j";
+    private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace.create(VerdictExtension.class);
+
+    /** JUnit configuration parameter: where the Markdown report goes; empty turns it off. */
+    static final String REPORT_FILE = "verdict4j.report.file";
+    static final String DEFAULT_REPORT_FILE = "target/verdict4j/report.md";
 
     @Override
     public boolean supportsParameter(ParameterContext parameter, ExtensionContext context) {
@@ -99,6 +105,7 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         context.publishReportEntry(REPORT_KEY, summary);
         System.out.println("verdict4j: " + testClass.getSimpleName() + "." + method.getName() + "\n"
                 + summary.lines().map(line -> "  " + line).collect(Collectors.joining("\n")));
+        report(context, testClass, method, result);
 
         if (result.everyRunFailed()) {
             throw new AssertionError("every run failed on both sides, so the test itself is probably broken\n" + summary);
@@ -107,6 +114,25 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         if (Arrays.asList(settings.get().failOn()).contains(verdict)) {
             throw new AssertionError("the verdict is \"" + words(verdict) + "\", which this test fails on\n" + summary);
         }
+    }
+
+    // One report per test run: the root context's store lives exactly that long.
+    private static void report(ExtensionContext context, Class<?> testClass, Method method, ExperimentResult result) {
+        try {
+            Optional<Path> file = reportFile(context.getConfigurationParameter(REPORT_FILE));
+            if (file.isPresent()) {
+                context.getRoot().getStore(NAMESPACE)
+                        .getOrComputeIfAbsent(RunReport.class.getName(), key -> new RunReport(file.get()), RunReport.class)
+                        .add(testClass, method.getName(), result);
+            }
+        } catch (RuntimeException e) {
+            System.err.println("verdict4j: couldn't write the report: " + e);
+        }
+    }
+
+    static Optional<Path> reportFile(Optional<String> setting) {
+        String value = setting.orElse(DEFAULT_REPORT_FILE).trim();
+        return value.isEmpty() ? Optional.empty() : Optional.of(Path.of(value));
     }
 
     private static String words(Verdict verdict) {

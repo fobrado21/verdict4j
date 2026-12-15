@@ -68,14 +68,11 @@ public final class ExperimentResult {
         line(text, "change", points(comparison.difference()) + " points, "
                 + Math.round(interval.level() * 100) + "% interval "
                 + points(interval.lower()) + " to " + points(interval.upper()));
-        text.append(String.format(Locale.ROOT, "%-10s %s", "verdict", verdict(comparison.verdict())));
+        text.append(String.format(Locale.ROOT, "%-10s %s", "verdict", words(comparison.verdict())));
 
         // Only under "worse": at a high pass rate a case or two always loses a run, and under any
         // other verdict listing them would be noise.
-        List<CaseResult> worse = comparison.verdict() != Verdict.WORSE ? List.of() : cases.stream()
-                .filter(c -> c.candidatePassed() < c.baselinePassed())
-                .sorted(Comparator.comparingInt((CaseResult c) -> c.candidatePassed() - c.baselinePassed()))
-                .toList();
+        List<CaseResult> worse = comparison.verdict() == Verdict.WORSE ? casesThatGotWorse() : List.of();
         for (int i = 0; i < Math.min(worse.size(), WORST_CASES_SHOWN); i++) {
             CaseResult c = worse.get(i);
             text.append('\n').append(String.format(Locale.ROOT, "%-10s %s: %d/%d -> %d/%d runs passed (%s)",
@@ -88,15 +85,33 @@ public final class ExperimentResult {
         if (everyRunFailed() && !cases.isEmpty()) {
             CaseResult first = cases.get(0);
             text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "warning",
-                    "every run failed on both sides, so the test itself is probably broken. First failure ("
-                            + first.testCase().id() + "): " + firstReason(first.baselineFailures())));
-        } else if (runs > 1 && noCaseVaried()) {
-            // Then 1 run per case gives exactly these per-case scores, so exactly this verdict.
-            text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "note",
-                    "every case gave the same result on all " + runs + " runs, on both sides: 1 run per case "
-                            + "would have given this result with " + runs + " times fewer calls"));
+                    BROKEN_TEST + " First failure (" + first.testCase().id() + "): "
+                            + firstReason(first.baselineFailures())));
+        } else if (runsAddedNothing()) {
+            text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "note", runsAddedNothingNote()));
         }
         return text.toString();
+    }
+
+    static final String BROKEN_TEST = "every run failed on both sides, so the test itself is probably broken.";
+
+    /** Cases whose candidate passed fewer runs than its baseline, the biggest drop first. */
+    List<CaseResult> casesThatGotWorse() {
+        return cases.stream()
+                .filter(c -> c.candidatePassed() < c.baselinePassed())
+                .sorted(Comparator.comparingInt((CaseResult c) -> c.candidatePassed() - c.baselinePassed()))
+                .toList();
+    }
+
+    // No case varied between runs, so 1 run per case gives exactly these per-case scores, so exactly
+    // this verdict. Not worth saying with 1 run, or when every run failed (the warning covers that).
+    boolean runsAddedNothing() {
+        return runs > 1 && !everyRunFailed() && noCaseVaried();
+    }
+
+    String runsAddedNothingNote() {
+        return "every case gave the same result on all " + runs + " runs, on both sides: 1 run per case "
+                + "would have given this result with " + runs + " times fewer calls";
     }
 
     @Override
@@ -109,7 +124,7 @@ public final class ExperimentResult {
                 && (c.candidatePassed() == 0 || c.candidatePassed() == runs));
     }
 
-    private static String firstReason(List<String> failures) {
+    static String firstReason(List<String> failures) {
         return failures.isEmpty() ? "no reason given" : failures.get(0);
     }
 
@@ -117,16 +132,16 @@ public final class ExperimentResult {
         text.append(String.format(Locale.ROOT, "%-10s %s", label, value)).append('\n');
     }
 
-    private static String percent(double share) {
+    static String percent(double share) {
         return String.format(Locale.ROOT, "%.1f%%", share * 100 + 0.0);
     }
 
     // Adding 0.0 turns -0.0 into 0.0, so nothing prints as "-0.0".
-    private static String points(double share) {
+    static String points(double share) {
         return String.format(Locale.ROOT, "%+.1f", share * 100 + 0.0);
     }
 
-    private static String verdict(Verdict verdict) {
+    static String words(Verdict verdict) {
         return switch (verdict) {
             case BETTER -> "better";
             case WORSE -> "worse";
