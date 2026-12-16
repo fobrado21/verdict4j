@@ -147,7 +147,22 @@ The new prompt was better, and it also cost a third more per answer. Good to kno
 - Unknown is never 0. If some runs didn't report a figure (a server that sends no token counts, a model without a price), the summary says how many and compares nothing for it.
 - Below 1 ms an "answer" is in-process code, not a model call, so latency isn't shown.
 - With several runs at a time, latency includes any wait at the server; a note says so.
+- With the response cache, `spent` counts only new calls; a `cache` line says how many answers it gave.
 - These intervals run a little loose. On simulated data a bit more skewed than the real latency measured, with no real change, about 1 comparison in 13 still shows a change at 40 cases, and 1 in 18 at 200. When a few cases cost far more than the rest, it gets worse. There's no verdict on cost or latency, and nothing fails on them.
+
+### Several metrics, one set of calls (from 0.2.0, not yet released)
+
+Each `@Cases` method is one metric. Within a test run, a second method over the same versions takes the first one's answers instead of asking the model again, so three metrics cost one set of calls:
+
+```
+cache      all 400 answers came from the cache
+```
+
+- Each side, case, run and call keeps its own answer. The two sides never share one, even when they're the same version, and repeated runs stay independent.
+- The model is told apart by `equals`, which for most models means the same object. Keep it in a `static final` field; a model built anew in each method is simply asked again.
+- A cached answer keeps the time, tokens and cost it was recorded with, since they describe the version. The price is applied after the cache, so a new price needs no new calls.
+- A failed call keeps nothing. An empty answer or a refusal is an answer, and it's kept.
+- The cache lasts one test run, in memory. Turn it off with `verdict4j.cache=off` in `src/test/resources/junit-platform.properties`. Without JUnit, `Experiment.withCache(ResponseCache.inMemory())` shares one between comparisons.
 
 ### Without JUnit
 
