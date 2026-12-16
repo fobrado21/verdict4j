@@ -48,6 +48,43 @@ final class Simulation {
         return new Dataset(baseline, candidate);
     }
 
+    /**
+     * Costs or latencies, always positive and skewed, with a few cases far above the rest. Each
+     * case's typical value is log-normal with sigma 1 (one case in 20 is about 5 times the median),
+     * each run varies around it by sigma 0.3, and 1 run in 50 is 5 times higher, as when a server
+     * stalls. The candidate multiplies every case by {@code factor}.
+     */
+    static Dataset heavySkew(Random random, int cases, int runs, double factor) {
+        return skewed(random, cases, runs, factor, 1.0, 0.3, 0.02, 5);
+    }
+
+    /** Like {@link #heavySkew}, milder: cases spread by sigma 0.5, runs by 0.2, 1 run in 100 3 times higher. */
+    static Dataset moderateSkew(Random random, int cases, int runs, double factor) {
+        return skewed(random, cases, runs, factor, 0.5, 0.2, 0.01, 3);
+    }
+
+    private static Dataset skewed(Random random, int cases, int runs, double factor,
+            double caseSigma, double runSigma, double stallRate, double stall) {
+        double[] baseline = new double[cases];
+        double[] candidate = new double[cases];
+        for (int i = 0; i < cases; i++) {
+            double typical = Math.exp(caseSigma * random.nextGaussian());
+            baseline[i] = meanOfSkewedRuns(random, runs, typical, runSigma, stallRate, stall);
+            candidate[i] = meanOfSkewedRuns(random, runs, typical * factor, runSigma, stallRate, stall);
+        }
+        return new Dataset(baseline, candidate);
+    }
+
+    private static double meanOfSkewedRuns(Random random, int runs, double typical,
+            double runSigma, double stallRate, double stall) {
+        double sum = 0;
+        for (int run = 0; run < runs; run++) {
+            double factor = random.nextDouble() < stallRate ? stall : 1;
+            sum += typical * Math.exp(runSigma * random.nextGaussian()) * factor;
+        }
+        return sum / runs;
+    }
+
     private static double shareOfRunsPassed(Random random, int runs, double rate) {
         int passed = 0;
         for (int run = 0; run < runs; run++) {

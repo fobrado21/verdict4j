@@ -47,6 +47,26 @@ class PairedBootstrapCalibrationTest {
         assertFalseAlarmRates(tally);
     }
 
+    // Cost and latency: skewed, unlike pass rates. With a moderate spread the interval holds the
+    // same band as everything else.
+    @Test
+    void withNoChangeModeratelySkewedMeasuresMissZeroAboutFivePercentOfTheTime() {
+        Tally tally = simulate(21, random -> Simulation.moderateSkew(random, 200, 5, 1.0), 0.0);
+        assertFalseAlarmRates(tally);
+    }
+
+    // A known limit, not the target. When a few cases dwarf the rest, resamples that leave them out
+    // make the interval too narrow: over master seeds 11 to 15 it missed zero 5.9-7.6% of the time
+    // at 200 cases (8.1-9.3% at 40). This band was set from those runs, to catch it getting worse.
+    @Test
+    void withNoChangeHeavilySkewedMeasuresMissZeroAFewPointsTooOften() {
+        Tally tally = simulate(22, random -> Simulation.heavySkew(random, 200, 5, 1.0), 0.0);
+        double missed = tally.rate(tally.better() + tally.worse());
+        String summary = "up " + tally.rate(tally.better()) + ", down " + tally.rate(tally.worse());
+        assertTrue(missed >= 0.045 && missed <= 0.09, summary);
+        assertTrue(tally.rate(tally.better()) >= 0.015 && tally.rate(tally.worse()) >= 0.015, summary);
+    }
+
     @Test
     void withARealChangeTheIntervalCoversTheTruthAboutNinetyFivePercentOfTheTime() {
         Tally tally = simulate(3, random -> Simulation.scores(random, 200, 5, 0.15), 0.15);
