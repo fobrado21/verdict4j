@@ -210,6 +210,35 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
       - Not with 1 run, and not when every run failed: the broken-test warning covers that.
       - It's labelled `note`, not `warning`, because nothing is wrong.
   - `RepeatedRuns` and `Scorer` stay package-private engine parts behind it.
+- **Tokens, latency and cost per answer (Phase 2, from 0.2.0).** `ExperimentResult.latencySeconds()`, `inputTokens()`, `outputTokens()` and `costUsd()` each return an `Optional<Change>`: both sides' averages per answer and an interval for the difference.
+  - `Change` is a new final class, not `Comparison`. That's a frozen record, and its verdict would say "better" for a cost that went up.
+  - **Recording:** `RepeatedRuns` opens a `RunMeter` (a `ThreadLocal`) around each run and closes it in `finally`, since pool threads go on to other runs. `PromptUnderTest.run` times `model.generate` and adds the response's tokens and cost.
+    - Only those calls count, and only on the run's own thread, so a judge's calls never land on a version's bill.
+    - A failed check still counts: a wrong answer was paid for, and dropping it would make the side that fails more look cheaper.
+    - Several calls in a run add up. One call without a figure makes the run's figure unknown, never a partial sum.
+    - Time comes from `RunMeter.clock`, which tests replace to get exact latencies.
+  - **A measure is compared only when every run on both sides reported it.** Averaging over the runs that did would drop data from one side. Otherwise the summary says "not measured: N of M runs …"; a measure no run reported (a pipeline that bypasses `PromptUnderTest`) isn't mentioned.
+  - **The summary** adds `latency`, `tokens in`, `tokens out`, `cost` and `spent` lines after the verdict.
+    - Each change is shown as a share of the baseline, with one precision for the whole line. The interval is left out when its ends print alike, as when every case moved by the same amount.
+    - Latency is shown only when an answer averaged at least 1 ms. Below that it's in-process code, and printing it would make the sample's output differ on every run.
+    - With concurrency above 1, a note says latency includes any wait at the server.
+  - **The report** shows the same rows as a "Per answer" table. It escapes `$`, because two dollars in one line can render as LaTeX math on GitHub; checked through the Markdown API with a cell holding four.
+  - **The statistics** are the same percentile paired bootstrap on per-case averages, so the estimate is the change in the bill (average cost per answer), not a typical per-case ratio.
+    - Costs and latencies are skewed, so this was calibrated on two simulated shapes before anything was claimed; no-change false calls, five master seeds:
+
+      | Cases | Moderate (cases σ 0.5, runs σ 0.2, 1% of runs 3×) | Heavy (cases σ 1, runs σ 0.3, 2% of runs 5×) |
+      |---|---|---|
+      | 20 | 7.1–8.7% | 9.0–10.5% |
+      | 40 | 6.6–8.4% | 8.1–9.3% |
+      | 200 | 5.3–6.0% | 5.9–7.6% |
+
+    - The tests: moderate at 200 cases holds the standard 3.5–6.5% band (seed 21). Heavy has its own band, 4.5–9%, set from the measurement above as a known limit (seed 22).
+    - **Real data is milder than both.** The sample's prompt change on the local `qwen2.5-coder` 3B, 40 × 5 runs, had latency spread across cases σ 0.35 and across runs σ 0.09–0.23, with 1 run in 200 over twice its case's median; output tokens spread 0.33–0.38 across cases and 0.02–0.05 across runs.
+    - **Rejected:**
+      - The studentized bootstrap was worse on heavy data: 10.7–11.7% at 40 cases, 8.7–10.9% at 200. It was better on 1–5 scores at 40 cases (4.3–5.4%, against 5.1–6.6%), which bears on the open small-sample decision.
+      - Per-case log ratios were the best calibrated, at 6.2–7.4% at 40 cases on heavy data. But they estimate the typical case's change, not the bill's: 30 cases going from 1 to 0.9 and 10 from 10 to 13 raise the bill while the typical case gets cheaper. They also fail on zero costs, which a free local model produces.
+    - Power on heavy data at 40 cases: a 10% rise came out clear about 35% of the time, 20% about 69%, 30% about 87%; the wrong direction under 0.3%.
+  - **The first real run (2026-12-15),** the sample's prompt change on that local model, gave: latency 531 → 656 ms (+23%, interval +9% to +37%), tokens in 48 → 66, out 21 → 28, and with a made-up price of $0.15/$0.60 per million, +34% cost (interval +27% to +42%). The verdict was "better", and the new prompt also cost a third more.
 - **`MarkdownReport.render(Map<String, ExperimentResult>)`** turns comparisons into one Markdown document, in the map's order. It's for a file, a CI job summary, and in Phase 3 a pull request comment.
   - Layout: an overview table (`✅ better`, `❌ worse`, `⚪ can't tell yet`; the interval carries its own level, since `withBootstrap` can change it), then a section per comparison: the numbers, the note or warning as a blockquote, the cases that got worse (only under "worse", up to 20), and every case in a collapsed `<details>` table.
   - The summary and the report share their rules and wording through package-private parts of `ExperimentResult`.
@@ -286,7 +315,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
       | 200 | 4.8–5.2% | 4.6–5.4% | 4.5–6.2% |
 
     - An earlier single-seed run at 5 cases gave 13–16%, so fewer than 10 cases are refused.
-    - Correcting for small samples (for example bootstrap-t, or an expanded percentile) is an open option.
+    - Correcting for small samples (for example bootstrap-t, or an expanded percentile) is an open option. Evidence so far: bootstrap-t held 4.3–5.4% on 1–5 scores at 40 cases, but did worse than the percentile interval on heavy-tailed costs (see the cost and latency rules above).
   - The calibration tests:
     - The no-change and coverage tests use 200 cases, where 5% should hold. Their bands are about ±3 standard errors and were set before the results were seen. Every simulation gets its own bootstrap seed; one shared seed would give every dataset the same resampling plan.
     - On five master seeds, every check stayed in its band. Coverage was 93.8–95.6%. Big changes were called in the right direction at least 98.1% of the time, and never in the wrong direction.
@@ -314,6 +343,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | 6. History | Quality, cost and latency over time, on a static HTML dashboard. |
 
 **Releases:** `main` is at `0.2.0-SNAPSHOT`. Steps in `RELEASING.md`.
+- **Before 0.2.0:** price the sample's stand-in models, so its model switch shows what switching saves. It can't happen sooner: the sample's POM names 0.1.0, which has no `Price`, and CI only builds it on the new version by overriding that. Then refresh both READMEs' output blocks from a sample run, and drop "not yet released" from the README's cost section.
 - **0.1.0**, the first and all of Phase 1, plus parallel calls. Published to Maven Central on 2026-12-15 (the owner's time; 03:2x UTC on the 16th), tag `v0.1.0` on `6ad3605`.
 - What the first real release showed:
   - Signing up to the Portal with GitHub granted `io.github.fobrado21` with no extra step.
