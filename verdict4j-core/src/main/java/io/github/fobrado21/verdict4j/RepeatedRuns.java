@@ -1,5 +1,6 @@
 package io.github.fobrado21.verdict4j;
 
+import io.github.fobrado21.verdict4j.RunMeter.RunUsage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -93,7 +94,8 @@ final class RepeatedRuns {
             runInParallel(plan);
         }
         return new PairedScores(means(baselineOutcomes), means(candidateOutcomes),
-                failures(baselineOutcomes), failures(candidateOutcomes));
+                failures(baselineOutcomes), failures(candidateOutcomes),
+                usage(baselineOutcomes), usage(candidateOutcomes));
     }
 
     // Reacts to the first failure as it happens, not in queue order: every call after it would be
@@ -161,6 +163,17 @@ final class RepeatedRuns {
         return means;
     }
 
+    private static RunUsage[][] usage(Outcome[][] outcomes) {
+        RunUsage[][] usage = new RunUsage[outcomes.length][];
+        for (int i = 0; i < outcomes.length; i++) {
+            usage[i] = new RunUsage[outcomes[i].length];
+            for (int run = 0; run < outcomes[i].length; run++) {
+                usage[i][run] = outcomes[i][run].usage();
+            }
+        }
+        return usage;
+    }
+
     private static List<List<String>> failures(Outcome[][] outcomes) {
         List<List<String>> failures = new ArrayList<>();
         for (Outcome[] caseOutcomes : outcomes) {
@@ -179,6 +192,9 @@ final class RepeatedRuns {
         String which = side + " run " + run + " of " + runs;
         String name = testCase instanceof Case c ? "\"" + c.id() + "\"" : String.valueOf(index);
         Outcome outcome;
+        // Read whatever the run did, failed check or not: a wrong answer was paid for too. Closed in
+        // finally, because pool threads go on to other runs.
+        RunMeter meter = RunMeter.open();
         try {
             outcome = trial.run(testCase);
         } catch (InterruptedException e) {
@@ -189,24 +205,27 @@ final class RepeatedRuns {
             // would skew the result. A stack overflow usually comes from a user's regex on a long
             // answer, e.g. (.|\n)*.
             throw new RunFailedException(which + " failed for case " + name, e);
+        } finally {
+            meter.close();
         }
         if (!Double.isFinite(outcome.score())) {
             throw new RunFailedException(which + " for case " + name + " scored " + outcome.score(), null);
         }
-        return outcome;
+        return new Outcome(outcome.score(), outcome.failure(), meter.usage());
     }
 
     private static <C> Trial<C> numeric(Scorer<C> scorer) {
-        return testCase -> new Outcome(scorer.score(testCase), null);
+        return testCase -> new Outcome(scorer.score(testCase), null, RunUsage.NONE);
     }
 
     private static <C> Trial<C> passFail(Scorer.Body<C> body) {
         return testCase -> {
             try {
                 body.run(testCase);
-                return new Outcome(1, null);
+                return new Outcome(1, null, RunUsage.NONE);
             } catch (AssertionError failed) {
-                return new Outcome(0, failed.getMessage() != null ? failed.getMessage() : failed.toString());
+                return new Outcome(0, failed.getMessage() != null ? failed.getMessage() : failed.toString(),
+                        RunUsage.NONE);
             }
         };
     }
@@ -216,6 +235,6 @@ final class RepeatedRuns {
         Outcome run(C testCase) throws Exception;
     }
 
-    /** One run's score, and why it failed if it did. */
-    private record Outcome(double score, String failure) {}
+    /** One run's score, why it failed if it did, and what its model calls added up to. */
+    private record Outcome(double score, String failure, RunUsage usage) {}
 }
