@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Without the inherit.append.path attributes, Maven appends each module's name to these URLs,
+     and the published POMs would point at pages that don't exist. -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd"
+         child.project.url.inherit.append.path="false">
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>io.github.fobrado21</groupId>
@@ -21,7 +24,17 @@
     </license>
   </licenses>
 
-  <scm>
+  <developers>
+    <developer>
+      <id>fobrado21</id>
+      <name>Federico Sobrado</name>
+      <url>https://github.com/fobrado21</url>
+    </developer>
+  </developers>
+
+  <scm child.scm.connection.inherit.append.path="false"
+       child.scm.developerConnection.inherit.append.path="false"
+       child.scm.url.inherit.append.path="false">
     <url>https://github.com/fobrado21/verdict4j</url>
     <connection>scm:git:https://github.com/fobrado21/verdict4j.git</connection>
     <developerConnection>scm:git:https://github.com/fobrado21/verdict4j.git</developerConnection>
@@ -114,6 +127,35 @@
           <artifactId>maven-enforcer-plugin</artifactId>
           <version>3.7.0</version>
         </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-source-plugin</artifactId>
+          <version>3.4.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-javadoc-plugin</artifactId>
+          <version>3.12.0</version>
+          <configuration>
+            <!-- Public, but with no compatibility promise: see CLAUDE.md. -->
+            <excludePackageNames>*.internal:*.internal.*</excludePackageNames>
+            <!-- Every other check fails the build (a broken link, bad HTML), but not "missing": an
+                 @param that repeats the parameter's name says nothing. -->
+            <doclint>all,-missing</doclint>
+            <failOnWarnings>true</failOnWarnings>
+          </configuration>
+        </plugin>
+        <!-- The versions of these two are repeated in verdict4j-bom/pom.xml, which has no parent. -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-gpg-plugin</artifactId>
+          <version>3.2.8</version>
+        </plugin>
+        <plugin>
+          <groupId>org.sonatype.central</groupId>
+          <artifactId>central-publishing-maven-plugin</artifactId>
+          <version>0.12.0</version>
+        </plugin>
       </plugins>
     </pluginManagement>
 
@@ -142,6 +184,76 @@
           </execution>
         </executions>
       </plugin>
+      <!-- Maven Central needs sources and Javadoc with every jar. Built in every build, not only at
+           release, so a broken Javadoc comment fails CI on the day it's written. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-source-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>attach-sources</id>
+            <goals>
+              <goal>jar-no-fork</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-javadoc-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>attach-javadocs</id>
+            <goals>
+              <goal>jar</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <!-- Signs everything and uploads it to the Central Portal: see RELEASING.md. Keep it in step with
+         the same profile in verdict4j-bom/pom.xml. -->
+    <profile>
+      <id>release</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>sign</id>
+                <goals>
+                  <goal>sign</goal>
+                </goals>
+                <configuration>
+                  <!-- Pure Java: the key and passphrase come from the MAVEN_GPG_KEY and
+                       MAVEN_GPG_PASSPHRASE environment variables, so CI needs no GnuPG install, and
+                       bestPractices refuses a passphrase written in a POM or settings.xml. -->
+                  <signer>bc</signer>
+                  <bestPractices>true</bestPractices>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <deploymentName>verdict4j ${project.version}</deploymentName>
+              <!-- A release on Central can never be changed or removed, so the upload stops at
+                   "validated" and a person clicks Publish on the Portal. -->
+              <autoPublish>false</autoPublish>
+              <waitUntil>validated</waitUntil>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

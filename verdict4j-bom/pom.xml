@@ -23,6 +23,14 @@
     </license>
   </licenses>
 
+  <developers>
+    <developer>
+      <id>fobrado21</id>
+      <name>Federico Sobrado</name>
+      <url>https://github.com/fobrado21</url>
+    </developer>
+  </developers>
+
   <scm>
     <url>https://github.com/fobrado21/verdict4j</url>
     <connection>scm:git:https://github.com/fobrado21/verdict4j.git</connection>
@@ -53,4 +61,45 @@
       </dependency>
     </dependencies>
   </dependencyManagement>
+
+  <!-- The parent's release profile, repeated: with no parent, nothing is inherited. Importing a BOM
+       takes only its dependencyManagement, so none of this reaches a user's build. -->
+  <profiles>
+    <profile>
+      <id>release</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.8</version>
+            <executions>
+              <execution>
+                <id>sign</id>
+                <goals>
+                  <goal>sign</goal>
+                </goals>
+                <configuration>
+                  <signer>bc</signer>
+                  <bestPractices>true</bestPractices>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>0.12.0</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <deploymentName>verdict4j ${project.version}</deploymentName>
+              <autoPublish>false</autoPublish>
+              <waitUntil>validated</waitUntil>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
