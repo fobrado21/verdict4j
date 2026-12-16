@@ -99,8 +99,16 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         }
         ExperimentResult result;
         try {
-            result = experiment.compare(baseline, candidate,
-                    (c, version) -> ReflectionSupport.invokeMethod(method, instance, c, version));
+            if (method.getParameterCount() == 3) {
+                result = experiment.compareScores(baseline, candidate, (c, version) -> {
+                    Score score = new Score();
+                    ReflectionSupport.invokeMethod(method, instance, c, version, score);
+                    return score.value(method.getName(), c);
+                });
+            } else {
+                result = experiment.compare(baseline, candidate,
+                        (c, version) -> ReflectionSupport.invokeMethod(method, instance, c, version));
+            }
         } catch (RunFailedException e) {
             // A failed assumption (say, no API key for a real model) skips the test, as anywhere else.
             if (e.getCause() instanceof TestAbortedException aborted) {
@@ -169,9 +177,13 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
 
     private static String signatureProblem(Method method) {
         Class<?>[] types = method.getParameterTypes();
-        if (types.length != 2 || !types[0].isAssignableFrom(Case.class)) {
-            return method.getName() + " must take two parameters, the case and the version, as in "
-                    + method.getName() + "(Case c, PromptUnderTest reply)";
+        boolean passFail = types.length == 2;
+        boolean scored = types.length == 3 && types[2] == Score.class;
+        if (!(passFail || scored) || !types[0].isAssignableFrom(Case.class)) {
+            String name = method.getName();
+            return name + " must take the case and the version, as in " + name + "(Case c, PromptUnderTest reply), "
+                    + "or a Score as well to record a number for each run: " + name
+                    + "(Case c, PromptUnderTest reply, Score score)";
         }
         if (types[1].isPrimitive()) {
             return method.getName() + " takes a " + types[1] + " as its version, which can't be one";

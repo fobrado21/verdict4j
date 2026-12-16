@@ -190,8 +190,115 @@ class VerdictExtensionTest {
         events.assertStatistics(stats -> stats.started(1).failed(1));
         Throwable failure = failure(events);
         assertInstanceOf(ParameterResolutionException.class, failure);
-        assertEquals("answers must take two parameters, the case and the version, as in "
-                + "answers(Case c, PromptUnderTest reply)", failure.getMessage());
+        assertEquals("answers must take the case and the version, as in answers(Case c, PromptUnderTest reply), "
+                + "or a Score as well to record a number for each run: answers(Case c, PromptUnderTest reply, Score score)",
+                failure.getMessage());
+    }
+
+    // A @Test method can't return a value (JUnit 5.10 skips it, 6 warns), so a score comes through
+    // a Score parameter.
+    @Test
+    void aMethodWithAScoreComparesAverageScores() {
+        Events events = run(ScoredBetter.class);
+
+        events.assertStatistics(stats -> stats.started(1).succeeded(1));
+        String report = report(events);
+        assertTrue(report.contains("\nbaseline   3.00 average score\ncandidate  4.00 average score\n"), report);
+        assertTrue(report.contains("\nverdict    better"), report);
+    }
+
+    @Test
+    void aRunThatRecordsNoScoreStopsTheComparison() {
+        Events events = run(ScoredRecordsNothing.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        Throwable failure = failure(events);
+        assertTrue(failure.getMessage().contains("failed for case \"order-1\""), failure.getMessage());
+        assertTrue(failure.getCause().getMessage().contains("tone recorded no score"), failure.getCause().getMessage());
+    }
+
+    @Test
+    void aRunThatRecordsTwoScoresStopsTheComparison() {
+        Events events = run(ScoredRecordsTwice.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertTrue(failure(events).getCause().getMessage().contains("already recorded"),
+                failure(events).getCause().getMessage());
+    }
+
+    @Test
+    void aWorseScoreFailsWhenAskedTo() {
+        Events events = run(ScoredWorseFailsOnWorse.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertTrue(failure(events).getMessage().contains("worse"), failure(events).getMessage());
+    }
+
+    static class ScoredBetter {
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases(value = "cases/orders.jsonl", runs = 2)
+        void tone(Case c, String version, Score score) {
+            score.record(version.equals("old") ? 3 : 4);
+        }
+    }
+
+    static class ScoredRecordsNothing {
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases(value = "cases/orders.jsonl", runs = 2)
+        void tone(Case c, String version, Score score) {}
+    }
+
+    static class ScoredRecordsTwice {
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases(value = "cases/orders.jsonl", runs = 2)
+        void tone(Case c, String version, Score score) {
+            score.record(3);
+            score.record(4);
+        }
+    }
+
+    static class ScoredWorseFailsOnWorse {
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases(value = "cases/orders.jsonl", runs = 2, failOn = Verdict.WORSE)
+        void tone(Case c, String version, Score score) {
+            score.record(version.equals("old") ? 4 : 3);
+        }
     }
 
     // One report for the whole run, sorted by title, so it reads the same whatever order tests ran in.
