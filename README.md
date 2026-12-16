@@ -122,6 +122,33 @@ Good to know:
 
 A version doesn't have to be a prompt. `@Baseline` and `@Candidate` can return a model, or your whole pipeline; the `@Cases` method takes whatever they return.
 
+### Cost and latency (from 0.2.0, not yet released)
+
+Give a model its price, from your provider's pricing page; verdict4j ships no price list, since prices change:
+
+```java
+static final Model MODEL = OpenAiModel.fromEnv("your-model")
+        .withPrice(Price.usdPerMillionTokens(0.15, 0.60));   // dollars per million tokens in, out
+```
+
+Every answer then counts its time, tokens and cost, and the summary compares them. This is the sample's prompt change on a small local model through Ollama, with a made-up price:
+
+```
+latency    531 ms -> 656 ms per answer, +23%, 95% interval +9% to +37%
+tokens in  48 -> 66 per answer, +38%
+tokens out 21 -> 28 per answer, +32%, 95% interval +21% to +44%
+cost       $0.000020 -> $0.000026 per answer, +34%, 95% interval +27% to +42%
+spent      $0.0092 on 400 answers
+```
+
+The new prompt was better, and it also cost a third more per answer. Good to know:
+
+- Only calls through `PromptUnderTest.run`, on the run's own thread, are counted. A judge's calls never land on a version's bill.
+- Unknown is never 0. If some runs didn't report a figure (a server that sends no token counts, a model without a price), the summary says how many and compares nothing for it.
+- Below 1 ms an "answer" is in-process code, not a model call, so latency isn't shown.
+- With several runs at a time, latency includes any wait at the server; a note says so.
+- These intervals run a little loose. On simulated data a bit more skewed than the real latency measured, with no real change, about 1 comparison in 13 still shows a change at 40 cases, and 1 in 18 at 200. When a few cases cost far more than the rest, it gets worse. There's no verdict on cost or latency, and nothing fails on them.
+
 ### Without JUnit
 
 ```java

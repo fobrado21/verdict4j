@@ -172,6 +172,51 @@ class MarkdownReportTest {
         assertEquals("| `c-5` | 1/1 | 0/1 | `" + "x".repeat(300) + "…` |", row);
     }
 
+    // Same numbers and wording as the summary. Dollars are escaped: on GitHub two of them in one
+    // line can turn into LaTeX math.
+    @Test
+    void tablesLatencyTokensAndCostPerAnswer() {
+        Model model = request -> ModelResponse.of("answer", request.systemPrompt().length() + 20, 10);
+        Price price = Price.usdPerMillionTokens(0.15, 0.60);
+        ExperimentResult result = Experiment.of(CASES).withRuns(5).compare(
+                PromptUnderTest.of("You help with orders.", model.withPrice(price)),
+                PromptUnderTest.of("You help with orders. Always repeat the order number.", model.withPrice(price)),
+                (c, version) -> version.run(c.input()));
+
+        String markdown = MarkdownReport.render(Map.of("Orders.cost", result));
+
+        assertTrue(markdown.contains("""
+
+                | Per answer | Baseline | Candidate | Change |
+                |---|---:|---:|---|
+                | Tokens in | 41 | 73 | +78% |
+                | Tokens out | 10 | 10 | +0.0% |
+                | Cost | \\$0.000012 | \\$0.000017 | +40% |
+
+                Spent \\$0.0029 on 200 answers.
+                """), markdown);
+    }
+
+    @Test
+    void saysWhatWasntMeasuredAndWhy() {
+        Model model = request -> ModelResponse.of("answer", 30, 10);
+        ExperimentResult result = Experiment.of(CASES).withRuns(1).compare(
+                PromptUnderTest.of("a", model), PromptUnderTest.of("b", model),
+                (c, version) -> {
+                    if (!c.id().equals("c-0")) {
+                        version.run(c.input());
+                    }
+                });
+
+        String markdown = MarkdownReport.render(Map.of("Orders.partial", result));
+
+        assertTrue(markdown.contains(
+                "\n> **Not measured:** latency: 2 of 40 runs made no call through PromptUnderTest.run.\n"), markdown);
+        assertTrue(markdown.contains("\n> **Not measured:** tokens: 2 of 40 runs came without token counts.\n"),
+                markdown);
+        assertFalse(markdown.contains("Per answer"), markdown);
+    }
+
     @Test
     void saysWhenNothingRan() {
         assertEquals("# verdict4j report\n\nNo comparisons ran.\n", MarkdownReport.render(Map.of()));

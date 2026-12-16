@@ -108,6 +108,6 @@ public final class Experiment {
             results.add(new CaseResult(cases.get(i), runs - baselineFailures.size(), runs - candidateFailures.size(),
                     baselineFailures, candidateFailures));
         }
-        return new ExperimentResult(runs, comparison, results);
+        return new ExperimentResult(runs, concurrency, comparison, results, Measures.of(scores, bootstrap));
     }
 }

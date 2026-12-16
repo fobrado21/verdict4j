@@ -52,9 +52,21 @@ public final class PromptUnderTest {
         }
     }
 
-    /** Sends {@code input} with this prompt and returns the model's answer. */
+    /**
+     * Sends {@code input} with this prompt and returns the model's answer.
+     *
+     * <p>During a comparison, each call is timed and its tokens and cost are added to the run it
+     * belongs to. Only calls made on the run's own thread count; from another thread the run reads
+     * as not measured.
+     */
     public String run(String input) {
-        return model.generate(ModelRequest.of(systemPrompt, Objects.requireNonNull(input, "input"))).text();
+        ModelRequest request = ModelRequest.of(systemPrompt, Objects.requireNonNull(input, "input"));
+        long start = RunMeter.now();
+        ModelResponse response = model.generate(request);
+        long nanos = RunMeter.now() - start;
+        Objects.requireNonNull(response, () -> model + " returned no response");
+        RunMeter.record(nanos, response);
+        return response.text();
     }
 
     public String systemPrompt() {

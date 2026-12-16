@@ -66,6 +66,7 @@ public final class MarkdownReport {
                 .append(" interval ").append(interval(comparison.interval())).append("), on ")
                 .append(result.cases().size()).append(" cases with ").append(runs).append(runs == 1 ? " run" : " runs")
                 .append(" each.\n");
+        measures(md, result);
 
         if (result.everyRunFailed() && !result.cases().isEmpty()) {
             CaseResult first = result.cases().get(0);
@@ -91,6 +92,37 @@ public final class MarkdownReport {
                 .append(CASE_TABLE_HEADER);
         result.cases().forEach(c -> row(md, c, runs));
         md.append("\n</details>\n");
+    }
+
+    // Latency, tokens and cost per answer, with the summary's numbers and wording. All of it is our
+    // own text, so nothing needs a code span; only dollars are escaped, since on GitHub two of them
+    // in one line can turn into LaTeX math.
+    private static void measures(StringBuilder md, ExperimentResult result) {
+        List<ExperimentResult.MeasureRow> rows = result.measureRows();
+        if (!rows.isEmpty()) {
+            md.append("\n| Per answer | Baseline | Candidate | Change |\n|---|---:|---:|---|\n");
+            for (ExperimentResult.MeasureRow row : rows) {
+                md.append("| ").append(capitalized(row.name()))
+                        .append(" | ").append(dollars(row.baseline()))
+                        .append(" | ").append(dollars(row.candidate()))
+                        .append(" | ").append(dollars(row.change())).append(" |\n");
+            }
+        }
+        result.spent().ifPresent(spent -> md.append("\nSpent ").append(dollars(spent)).append(".\n"));
+        for (String[] missing : result.notMeasured()) {
+            md.append("\n> **Not measured:** ").append(missing[0]).append(": ").append(missing[1]).append(".\n");
+        }
+        if (result.latencyIncludesWaiting()) {
+            md.append("\n> **Note:** ").append(capitalized(result.waitingNote())).append(".\n");
+        }
+    }
+
+    private static String capitalized(String text) {
+        return text.isEmpty() ? text : Character.toUpperCase(text.charAt(0)) + text.substring(1);
+    }
+
+    private static String dollars(String text) {
+        return text.replace("$", "\\$");
     }
 
     private static void row(StringBuilder md, CaseResult c, int runs) {

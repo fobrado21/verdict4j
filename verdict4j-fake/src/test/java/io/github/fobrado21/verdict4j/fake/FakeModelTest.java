@@ -216,4 +216,25 @@ class FakeModelTest {
 
         assertEquals((3 * 1.0 + 2 * 2.0) / 1e6, response.costUsd().getAsDouble(), 1e-18);
     }
+
+    // Use case 2 with prices: a smaller model at a fraction of the price. The cost per answer must
+    // come out clearly lower, whatever the pass rates do.
+    @Test
+    void aPricedModelSwitchShowsWhatItSaves() {
+        List<Case> cases = IntStream.range(0, 40)
+                .mapToObj(i -> Case.of("order-" + i, "Where is order " + (4100 + i) + "?", Map.of()))
+                .toList();
+        Model large = FakeModel.of(9, request -> 0.93).withPrice(Price.usdPerMillionTokens(2.50, 10.00));
+        Model small = FakeModel.of(10, request -> 0.91).withPrice(Price.usdPerMillionTokens(0.15, 0.60));
+
+        ExperimentResult result = Experiment.of(cases).compare(
+                PromptUnderTest.of("Repeat the order number.", large), PromptUnderTest.of("Repeat the order number.", small),
+                (c, reply) -> check(reply.run(c.input())).contains(FakeModel.RIGHT));
+
+        var cost = result.costUsd().orElseThrow();
+        assertTrue(cost.candidate() < cost.baseline() * 0.1, cost.toString());
+        assertTrue(cost.interval().upper() < 0, cost.toString());
+        assertTrue(result.summary().contains("\ncost       $"), result.summary());
+        assertTrue(result.summary().contains("\nspent      $"), result.summary());
+    }
 }

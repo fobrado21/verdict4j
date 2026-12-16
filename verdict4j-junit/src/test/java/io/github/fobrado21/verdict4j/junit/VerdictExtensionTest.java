@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
 import io.github.fobrado21.verdict4j.Case;
+import io.github.fobrado21.verdict4j.Model;
+import io.github.fobrado21.verdict4j.ModelResponse;
+import io.github.fobrado21.verdict4j.Price;
 import io.github.fobrado21.verdict4j.PromptUnderTest;
 import io.github.fobrado21.verdict4j.RunFailedException;
 import io.github.fobrado21.verdict4j.Verdict;
@@ -341,6 +344,39 @@ class VerdictExtensionTest {
         @Cases(value = "cases/orders.jsonl", runs = 3)
         void counts(Case c, String version) {
             CALLS.computeIfAbsent(version + " " + c.id(), key -> new AtomicInteger()).incrementAndGet();
+        }
+    }
+
+    // The method runs through reflection on verdict4j's threads here; each run's calls must still
+    // be counted against that run.
+    @Test
+    void reportsTokensAndCostWhenRunsGoSeveralAtOnce() {
+        Events events = run(PricedInParallel.class);
+
+        String report = report(events);
+        assertTrue(report.contains("\ntokens in  "), report);
+        assertTrue(report.contains("\ncost       "), report);
+        assertTrue(report.contains("\nspent      "), report);
+        assertTrue(report.contains(" on 160 answers"), report);
+    }
+
+    static class PricedInParallel {
+        static final Model MODEL = request -> ModelResponse
+                .of("Order " + request.userMessage().replaceAll("\\D", ""), request.userMessage().length(), 5);
+
+        @Baseline
+        static PromptUnderTest before() {
+            return PromptUnderTest.of("Answer.", MODEL.withPrice(Price.usdPerMillionTokens(2.5, 10)));
+        }
+
+        @Candidate
+        static PromptUnderTest after() {
+            return PromptUnderTest.of("Answer.", MODEL.withPrice(Price.usdPerMillionTokens(0.15, 0.6)));
+        }
+
+        @Cases(value = "cases/orders.jsonl", runs = 2, concurrency = 4)
+        void answers(Case c, PromptUnderTest reply) {
+            reply.run(c.input());
         }
     }
 
