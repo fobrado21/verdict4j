@@ -1,5 +1,9 @@
 # verdict4j
 
+[![Maven Central](https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Frepo1.maven.org%2Fmaven2%2Fio%2Fgithub%2Ffobrado21%2Fverdict4j-core%2Fmaven-metadata.xml&label=Maven%20Central)](https://central.sonatype.com/artifact/io.github.fobrado21/verdict4j-core)
+[![CI](https://github.com/fobrado21/verdict4j/actions/workflows/ci.yml/badge.svg)](https://github.com/fobrado21/verdict4j/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 *Is your prompt change better than a coin flip?*
 
 You rewrote a prompt, moved to a cheaper model, or your provider shipped a new version. Is the feature better now, worse, or about the same? LLMs answer differently on every run, so trying a few examples or comparing two averages won't tell you.
@@ -11,6 +15,10 @@ verdict4j runs the same cases before and after the change, several times each, a
 - **can't tell yet**: the difference could be noise, so you need more cases
 
 "Clear" means a 95% confidence interval for the change that sits entirely on one side of zero.
+
+It's a Java library for teams that ship features on an LLM, with Spring AI, LangChain4j or a plain SDK. Comparisons run as JUnit tests, or from plain Java. It's on Maven Central; [Setup](#setup) shows the two dependencies.
+
+**Where it fits.** Evaluators score answers: the Spring AI evaluators, Dokimos, or promptfoo in JavaScript. verdict4j answers the question that comes after a change: between two versions, is the difference real or noise? Anything that can fail an answer can be its check, an evaluator included.
 
 ## Quick start
 
@@ -166,9 +174,14 @@ For OpenAI, add `verdict4j-openai` and the OpenAI SDK, unless your project alrea
 
 It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. verdict4j never changes the versions your application runs with: the core has no dependencies, and the extension and the OpenAI provider use the JUnit and the SDK you already have. The provider runs on OpenAI SDK 3.x to 5.x.
 
-## Status
+## Roadmap
 
-Early days: 0.1.0 is the first release. It has case files, repeated runs (in parallel if you like), exact checks, the paired comparison, the JUnit extension, an OpenAI provider and a Markdown report. Next: an AI judge, and cost and latency per answer.
+- **0.1.0, released:** case files, repeated runs (in parallel if you like), exact checks, the paired comparison and its verdict, the JUnit extension, a Markdown report, a fake model and an OpenAI provider.
+- **Next, judge and cost:** tokens, latency and cost per answer, each with an interval; a response cache, so the baseline isn't paid for twice; a blind AI judge for qualities like tone, with a check of how consistent the judge is.
+- **CI:** a Maven plugin that takes the baseline from a git branch, and a GitHub Action that posts the comparison on the pull request.
+- **Smarter runs:** how many more cases would settle a "can't tell yet"; stopping early once the answer is clear; a budget cap.
+- **Reach:** more providers, Spring AI and LangChain4j adapters, a Gradle plugin.
+- **History:** quality, cost and latency over time, on a static dashboard.
 
 ## Building
 
