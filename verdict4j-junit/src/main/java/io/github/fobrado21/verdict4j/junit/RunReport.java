@@ -12,6 +12,8 @@ import java.util.TreeMap;
  * Every comparison of one test run, kept in a Markdown file. The file is rewritten after each
  * comparison, sorted by title, so it is complete whenever the run stops and the same whatever order
  * the tests ran in. Thread-safe, for JUnit's parallel execution.
+ *
+ * <p>It only knows this JVM's comparisons: with several test JVMs, the last one to finish wins.
  */
 final class RunReport {
 

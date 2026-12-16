@@ -11,12 +11,13 @@ import java.util.Objects;
  * collapsed table.
  *
  * <p>Titles, case ids and failure reasons come from outside, and failure reasons quote what the
- * model answered, which nobody controls. All of it is escaped, so it shows up as plain text: never
- * as an image, a link, HTML or a broken table.
+ * model answered, which nobody controls. All of it goes into code spans, so it shows up as plain
+ * text: never as an image, a link, HTML, a GitHub mention or issue link, or a broken table.
  */
 public final class MarkdownReport {
 
     private static final int WORSE_CASES_LISTED = 20;
+    private static final int REASON_LIMIT = 300;
     private static final String CASE_TABLE_HEADER = """
             | Case | Baseline | Candidate | Why the candidate failed (first time) |
             |---|---:|---:|---|
@@ -39,7 +40,7 @@ public final class MarkdownReport {
         md.append("|---|---:|---:|---:|---|---|\n");
         results.forEach((title, result) -> {
             Comparison comparison = result.comparison();
-            md.append("| ").append(escape(title))
+            md.append("| ").append(cell(title))
                     .append(" | ").append(ExperimentResult.percent(comparison.baselineMean()))
                     .append(" | ").append(ExperimentResult.percent(comparison.candidateMean()))
                     .append(" | ").append(ExperimentResult.points(comparison.difference()))
@@ -57,7 +58,7 @@ public final class MarkdownReport {
     private static void section(StringBuilder md, String title, ExperimentResult result) {
         Comparison comparison = result.comparison();
         int runs = result.runs();
-        md.append("\n## ").append(escape(title)).append("\n\n")
+        md.append("\n## ").append(code(title)).append("\n\n")
                 .append(marker(comparison.verdict())).append(" **").append(ExperimentResult.words(comparison.verdict()))
                 .append("**: ").append(ExperimentResult.percent(comparison.baselineMean())).append(" → ")
                 .append(ExperimentResult.percent(comparison.candidateMean())).append(" of runs passed (")
@@ -69,8 +70,8 @@ public final class MarkdownReport {
         if (result.everyRunFailed() && !result.cases().isEmpty()) {
             CaseResult first = result.cases().get(0);
             md.append("\n> **Warning:** ").append(ExperimentResult.BROKEN_TEST)
-                    .append(" First failure (").append(escape(first.testCase().id())).append("): ")
-                    .append(escape(ExperimentResult.firstReason(first.baselineFailures()))).append('\n');
+                    .append(" First failure (").append(code(first.testCase().id())).append("): ")
+                    .append(code(cap(ExperimentResult.firstReason(first.baselineFailures())))).append('\n');
         } else if (result.runsAddedNothing()) {
             md.append("\n> **Note:** ").append(result.runsAddedNothingNote()).append('\n');
         }
@@ -93,10 +94,10 @@ public final class MarkdownReport {
     }
 
     private static void row(StringBuilder md, CaseResult c, int runs) {
-        md.append("| ").append(escape(c.testCase().id()))
+        md.append("| ").append(cell(c.testCase().id()))
                 .append(" | ").append(c.baselinePassed()).append('/').append(runs)
                 .append(" | ").append(c.candidatePassed()).append('/').append(runs)
-                .append(" | ").append(c.candidateFailures().isEmpty() ? "" : escape(c.candidateFailures().get(0)))
+                .append(" | ").append(c.candidateFailures().isEmpty() ? "" : cell(cap(c.candidateFailures().get(0))))
                 .append(" |\n");
     }
 
@@ -117,27 +118,57 @@ public final class MarkdownReport {
     }
 
     /**
-     * Makes text from outside safe to embed: every ASCII punctuation mark gets a backslash, which
-     * Markdown always reads as "this character, literally". That stops emphasis, links, images,
-     * HTML, entities, autolinks (http\: and www\.) and table pipes. Line breaks and other control
-     * characters become spaces, so a table row stays on one line.
+     * Puts text from outside into a code span, where Markdown and GitHub treat it as plain text: no
+     * emphasis, links, images or HTML, and no mentions, issue links or autolinks either. Backslash
+     * escapes weren't enough for those: GitHub still linked "@name", "#1" and email addresses.
+     *
+     * <p>The fence is one backtick longer than the longest run inside, with a space inside it when
+     * the text starts or ends with a backtick. Line breaks and other control characters become
+     * spaces, since a code span can't hold them.
      */
-    static String escape(String text) {
-        StringBuilder out = new StringBuilder(text.length() + 16);
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c < 0x20 || c == 0x7F) {
-                out.append(' ');
-            } else if (isAsciiPunctuation(c)) {
-                out.append('\\').append(c);
-            } else {
-                out.append(c);
-            }
-        }
-        return out.toString();
+    static String code(String text) {
+        return span(text, false);
     }
 
-    private static boolean isAsciiPunctuation(char c) {
-        return (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') || (c >= '{' && c <= '~');
+    /**
+     * {@link #code} for a table cell. A cell ends at a pipe, even inside a code span, unless the pipe
+     * has a backslash; the cell then takes the backslash away again, so the reader sees a plain pipe.
+     */
+    static String cell(String text) {
+        return span(text, true);
+    }
+
+    private static String span(String text, boolean inTable) {
+        StringBuilder content = new StringBuilder(text.length() + 8);
+        int longestRun = 0;
+        int run = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            run = c == '`' ? run + 1 : 0;
+            longestRun = Math.max(longestRun, run);
+            if (c < 0x20 || c == 0x7F) {
+                content.append(' ');
+            } else if (c == '|' && inTable) {
+                content.append("\\|");
+            } else {
+                content.append(c);
+            }
+        }
+        if (content.length() == 0) {
+            return "";
+        }
+        String fence = "`".repeat(longestRun + 1);
+        boolean pad = content.charAt(0) == '`' || content.charAt(content.length() - 1) == '`';
+        String space = pad ? " " : "";
+        return fence + space + content + space + fence;
+    }
+
+    // Reasons from AssertJ or JUnit can be whole diffs, and a pull request comment has a size limit.
+    private static String cap(String reason) {
+        if (reason.length() <= REASON_LIMIT) {
+            return reason;
+        }
+        int end = Character.isHighSurrogate(reason.charAt(REASON_LIMIT - 1)) ? REASON_LIMIT - 1 : REASON_LIMIT;
+        return reason.substring(0, end) + "…";
     }
 }

@@ -62,7 +62,9 @@ verdict4j: SupportReplyTest.repeatsTheOrderNumber
 
 If no case varied between runs, as happens with a model that answers the same way every time, a note says that 1 run per case would have given the same result for fewer calls.
 
-A Markdown report of every comparison in the run goes to `target/verdict4j/report.md`: an overview table, then each comparison with its cases. It escapes everything the model wrote, so it's safe to paste into a pull request. Set `verdict4j.report.file` in `src/test/resources/junit-platform.properties` to move it, or to an empty value to turn it off. Without JUnit, `MarkdownReport.render(results)` gives the same text.
+A Markdown report of every comparison in the run goes to `target/verdict4j/report.md`: an overview table, then each comparison with its cases. Whatever the model wrote is shown as code, so an answer can't add a link, an image, HTML or a GitHub mention to the page. Set `verdict4j.report.file` in `src/test/resources/junit-platform.properties` to move it, or to an empty value to turn it off. Without JUnit, `MarkdownReport.render(results)` gives the same text.
+
+The report covers one test JVM. Maven and Gradle use one by default, but with Surefire's `forkCount` above 1 or `reuseForks=false`, each JVM rewrites the file and only the last one's comparisons are left in it. A comparison that stopped (a failed model call, say) isn't in the report; its test fails instead.
 
 By default the verdict is reported and the test passes. `@Cases(value = "...", failOn = Verdict.WORSE)` makes a confident regression fail it. Expect the occasional false alarm: with no real change and 40 cases, about 1 test in 30 still comes out "worse".
 

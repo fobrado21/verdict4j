@@ -200,8 +200,12 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 - **`MarkdownReport.render(Map<String, ExperimentResult>)`** turns comparisons into one Markdown document, in the map's order. It's for a file, a CI job summary, and in Phase 3 a pull request comment.
   - Layout: an overview table (`✅ better`, `❌ worse`, `⚪ can't tell yet`; the interval carries its own level, since `withBootstrap` can change it), then a section per comparison: the numbers, the note or warning as a blockquote, the cases that got worse (only under "worse", up to 20), and every case in a collapsed `<details>` table.
   - The summary and the report share their rules and wording through package-private parts of `ExperimentResult`.
-  - **Everything from outside is escaped:** titles, case ids and failure reasons, which quote model answers. Every ASCII punctuation mark gets a backslash, which CommonMark always reads literally. That stops emphasis, links, images, HTML, entities, autolinks (`http\:`, `www\.`) and table pipes; control characters become spaces. Our own sentences are not escaped.
-    - The test feeds in a model answer with an `<img onerror>`, a link, a bare `www.` address, bold, code, a pipe, a newline, an entity and a heading. It checks that nothing comes out live and that the row keeps exactly 5 unescaped pipes.
+  - **Everything from outside goes into a code span:** titles, case ids and failure reasons, which quote model answers. Our own sentences are plain Markdown.
+    - Backslash-escaping every ASCII punctuation mark was tried first. It stops CommonMark's emphasis, links, images and HTML, but GitHub's Markdown API (render endpoint only, nothing posted) still turned `@name` into a mention, `#1` into an issue link and an email address into a `mailto:` link. Inside a code span it did none of that.
+    - The fence is one backtick longer than the longest run inside, padded with a space when the text starts or ends with a backtick. Control characters become spaces.
+    - In table cells (`cell`, not `code`) pipes get a backslash, which GitHub's table parser removes again, even inside code. Checked through the API: `a\|b` and a trailing backslash display as written, and a pipe in an id or title keeps every row at its column count.
+    - The checked input held an `<img onerror>`, a `<script>`, a link, an image, bare `www.` and `https://` addresses, bold, strikethrough, an emoji code, a commit hash, a mention, an issue number and an email address. Nothing came out live.
+    - Failure reasons are cut to 300 characters: AssertJ and JUnit messages can be whole diffs, and Phase 3 posts the report as a pull request comment, which has a size limit. The sample's report is already 10 KB.
 - **Repeated runs** (`RepeatedRuns`, the engine behind `Experiment`):
   - Every case runs N times on each side, and the scores are averaged per case.
   - Runs are queued alternating baseline, candidate, baseline, …, so drift during a session hits both sides alike.
@@ -240,6 +244,8 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
   - **One Markdown report per test run** (`RunReport`, kept in the root context's store, which lives exactly one run). It goes to `target/verdict4j/report.md`; the JUnit configuration parameter `verdict4j.report.file` moves it, and an empty value turns it off.
     - Rewritten after each comparison, sorted by title, so it is complete whenever the run stops and the same whatever order tests ran in. Titles are `SimpleClass.method`, or the full class name when two classes share a simple name.
     - A report that can't be written prints a warning and never fails the test.
+    - **It covers one test JVM.** With Surefire's `forkCount=2` or `reuseForks=false`, the sample's report kept 1 of its 3 comparisons: each JVM rewrote the file. Merging inside the extension would need to tell another JVM of this run from a file left by an earlier run, which it can't. Phase 3's Maven plugin knows where a run starts, so it gathers results across JVMs.
+    - A comparison that stopped (`RunFailedException`, a configuration mistake) isn't in the report. Its test fails, so the build shows it.
     - CI appends the sample's report to the GitHub Actions job summary (in the JUnit 6 job), so each run shows one.
   - Tests use JUnit's `EngineTestKit` on nested fixture classes, which Surefire doesn't discover by itself; each test asserts its fixture's test actually started.
 - **Calls to real models are opt-in.** They run only with an explicit flag and a budget cap, and the API keys come from environment variables. Never commit a key.
