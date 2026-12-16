@@ -1,15 +1,22 @@
 package io.github.fobrado21.verdict4j.fake;
 
+import static io.github.fobrado21.verdict4j.Checks.check;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.fobrado21.verdict4j.Case;
 import io.github.fobrado21.verdict4j.Comparison;
+import io.github.fobrado21.verdict4j.Experiment;
 import io.github.fobrado21.verdict4j.Model;
 import io.github.fobrado21.verdict4j.ModelRequest;
 import io.github.fobrado21.verdict4j.PairedBootstrap;
+import io.github.fobrado21.verdict4j.PromptUnderTest;
+import io.github.fobrado21.verdict4j.ResponseCache;
 import io.github.fobrado21.verdict4j.Verdict;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.function.Function;
 import java.util.stream.IntStream;
@@ -47,6 +54,38 @@ class FakeModelCalibrationTest {
             return new Setup(inputs(random, 200), model, "Old prompt.", model, "New prompt.");
         });
         assertFalseAlarmRates(tally);
+    }
+
+    // The same version on both sides, through Experiment and a response cache. If the cache ever let
+    // the candidate reuse the baseline's answers, every case would tie and no winner would ever be
+    // called: the rate would fall to 0 instead of staying near 5%.
+    @Test
+    void theSameVersionOnBothSidesThroughTheCacheCallsAWinnerAboutFivePercentOfTheTime() {
+        Random random = new Random(4);
+        int simulations = SIMULATIONS;
+        List<List<Case>> caseSets = new ArrayList<>();
+        long[] modelSeeds = new long[simulations];
+        long[] bootstrapSeeds = new long[simulations];
+        for (int i = 0; i < simulations; i++) {
+            caseSets.add(inputs(random, 200).stream().map(input -> Case.of(input, input, Map.of())).toList());
+            modelSeeds[i] = random.nextLong();
+            bootstrapSeeds[i] = random.nextLong();
+        }
+        Comparison[] results = new Comparison[simulations];
+        Arrays.parallelSetAll(results, i -> {
+            PromptUnderTest same = PromptUnderTest.of("", FakeModel.of(modelSeeds[i], FakeModel.passRateByInput(0.30, 0.95)));
+            return Experiment.of(caseSets.get(i)).withRuns(RUNS).withBootstrap(BOOTSTRAP.withSeed(bootstrapSeeds[i]))
+                    .withCache(ResponseCache.inMemory())
+                    .compare(same, same, (c, version) -> check(version.run(c.input())).contains(FakeModel.RIGHT))
+                    .comparison();
+        });
+        int better = 0;
+        int worse = 0;
+        for (Comparison result : results) {
+            better += result.verdict() == Verdict.BETTER ? 1 : 0;
+            worse += result.verdict() == Verdict.WORSE ? 1 : 0;
+        }
+        assertFalseAlarmRates(new Tally(better, worse));
     }
 
     @Test

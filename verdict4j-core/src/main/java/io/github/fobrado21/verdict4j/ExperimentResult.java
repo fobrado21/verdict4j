@@ -127,6 +127,7 @@ public final class ExperimentResult {
                     row.name(), row.baseline(), row.candidate(), row.change()));
         }
         spent().ifPresent(spent -> text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "spent", spent)));
+        fromCache().ifPresent(cached -> text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "cache", cached)));
         for (String[] missing : notMeasured()) {
             text.append('\n').append(String.format(Locale.ROOT, "%-10s not measured: %s", missing[0], missing[1]));
         }
@@ -184,14 +185,25 @@ public final class ExperimentResult {
         return rows;
     }
 
-    /** What both sides cost together, across every answer: "$0.0029 on 200 answers". */
+    /**
+     * What this comparison paid for its new answers, both sides together: "$0.0029 on 200 answers".
+     * Answers from a {@link ResponseCache} were paid for before, so they don't count here.
+     */
     Optional<String> spent() {
-        if (measures.costUsd == null) {
+        if (measures.costUsd == null || measures.newAnswers == 0) {
             return Optional.empty();
         }
-        int answers = cases.size() * runs;
-        double total = (measures.costUsd.baseline() + measures.costUsd.candidate()) * answers;
-        return Optional.of(usd(total) + " on " + 2 * answers + " answers");
+        return Optional.of(usd(measures.newCostUsd) + " on " + measures.newAnswers + " answers");
+    }
+
+    /** How many answers a {@link ResponseCache} gave: "80 of 160 answers came from the cache". */
+    Optional<String> fromCache() {
+        int cached = measures.cachedAnswers;
+        if (cached == 0) {
+            return Optional.empty();
+        }
+        return Optional.of((cached == measures.runs ? "all " + cached : cached + " of " + measures.runs)
+                + " answers came from the cache");
     }
 
     /**

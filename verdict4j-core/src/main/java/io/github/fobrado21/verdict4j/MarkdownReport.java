@@ -109,6 +109,7 @@ public final class MarkdownReport {
             }
         }
         result.spent().ifPresent(spent -> md.append("\nSpent ").append(dollars(spent)).append(".\n"));
+        result.fromCache().ifPresent(cached -> md.append("\n").append(capitalized(cached)).append(".\n"));
         for (String[] missing : result.notMeasured()) {
             md.append("\n> **Not measured:** ").append(missing[0]).append(": ").append(missing[1]).append(".\n");
         }
