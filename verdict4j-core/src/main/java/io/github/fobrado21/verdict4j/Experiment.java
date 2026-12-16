@@ -101,7 +101,7 @@ public final class Experiment {
     }
 
     /**
-     * Runs the comparison.
+     * Runs the comparison: each run passes or fails, and the pass rates are compared.
      *
      * @throws RunFailedException if a run couldn't happen; nothing is compared then
      */
@@ -111,15 +111,34 @@ public final class Experiment {
         Objects.requireNonNull(run, "run");
         PairedScores scores = new RepeatedRuns(runs, bootstrap, concurrency, cache)
                 .passFail(cases, c -> run.run(c, baseline), c -> run.run(c, candidate));
-        Comparison comparison = bootstrap.compare(scores.baseline(), scores.candidate());
+        return result(scores, false);
+    }
 
+    /**
+     * Runs the comparison with a number for each run instead of a pass or a fail, a 1-5 judge score
+     * say, and compares the average scores. Higher is better; negate a measure where lower is better.
+     * A separate name from {@link #compare}, so a lambda can't fit both.
+     *
+     * @throws RunFailedException if a run couldn't happen, failed a check, or scored something that
+     *     isn't a finite number; nothing is compared then
+     */
+    public <V> ExperimentResult compareScores(V baseline, V candidate, CaseScore<? super V> score) {
+        Objects.requireNonNull(baseline, "baseline");
+        Objects.requireNonNull(candidate, "candidate");
+        Objects.requireNonNull(score, "score");
+        PairedScores scores = new RepeatedRuns(runs, bootstrap, concurrency, cache)
+                .score(cases, c -> score.score(c, baseline), c -> score.score(c, candidate));
+        return result(scores, true);
+    }
+
+    private ExperimentResult result(PairedScores scores, boolean scored) {
+        Comparison comparison = bootstrap.compare(scores.baseline(), scores.candidate());
         List<CaseResult> results = new ArrayList<>();
         for (int i = 0; i < cases.size(); i++) {
-            List<String> baselineFailures = scores.baselineFailures().get(i);
-            List<String> candidateFailures = scores.candidateFailures().get(i);
-            results.add(new CaseResult(cases.get(i), runs - baselineFailures.size(), runs - candidateFailures.size(),
-                    baselineFailures, candidateFailures));
+            boolean varied = scores.baselineSpread()[i] > 0 || scores.candidateSpread()[i] > 0;
+            results.add(new CaseResult(cases.get(i), scored, runs, scores.baseline()[i], scores.candidate()[i], varied,
+                    scores.baselineFailures().get(i), scores.candidateFailures().get(i)));
         }
-        return new ExperimentResult(runs, concurrency, comparison, results, Measures.of(scores, bootstrap));
+        return new ExperimentResult(runs, concurrency, scored, comparison, results, Measures.of(scores, bootstrap));
     }
 }

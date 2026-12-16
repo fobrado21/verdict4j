@@ -1,5 +1,8 @@
 package io.github.fobrado21.verdict4j;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 /**
@@ -83,6 +86,34 @@ final class Simulation {
             sum += typical * Math.exp(runSigma * random.nextGaussian()) * factor;
         }
         return sum / runs;
+    }
+
+    /**
+     * Judge-like scores with no change: whole numbers from 1 to 5, piled near the top. Each case has
+     * its own quality (some answers are just better), each run adds noise, and scores are rounded
+     * and capped, so there are ties and a ceiling. Scored through {@link Experiment#compareScores};
+     * each side has its own noise.
+     */
+    static Dataset wholeScoresThroughExperiment(Random random, int cases, int runs) {
+        double[] quality = new double[cases];
+        List<Case> caseList = new ArrayList<>();
+        for (int i = 0; i < cases; i++) {
+            quality[i] = 4.2 + 0.6 * random.nextGaussian();
+            caseList.add(Case.of(String.valueOf(i), "", Map.of()));
+        }
+        Random baselineNoise = new Random(random.nextLong());
+        Random candidateNoise = new Random(random.nextLong());
+        // The comparison's own interval isn't used here, so keep it cheap.
+        ExperimentResult result = Experiment.of(caseList).withRuns(runs)
+                .withBootstrap(new PairedBootstrap().withResamples(1_000))
+                .compareScores("baseline", "candidate", (c, side) -> {
+                    Random noise = side.equals("baseline") ? baselineNoise : candidateNoise;
+                    double score = Math.round(quality[Integer.parseInt(c.id())] + 0.8 * noise.nextGaussian());
+                    return Math.max(1, Math.min(5, score));
+                });
+        double[] baseline = result.cases().stream().mapToDouble(CaseResult::baselineMean).toArray();
+        double[] candidate = result.cases().stream().mapToDouble(CaseResult::candidateMean).toArray();
+        return new Dataset(baseline, candidate);
     }
 
     private static double shareOfRunsPassed(Random random, int runs, double rate) {

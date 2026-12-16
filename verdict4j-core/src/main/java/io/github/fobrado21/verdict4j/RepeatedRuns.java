@@ -102,6 +102,7 @@ final class RepeatedRuns {
         }
         return new PairedScores(means(baselineOutcomes), means(candidateOutcomes),
                 failures(baselineOutcomes), failures(candidateOutcomes),
+                spreads(baselineOutcomes), spreads(candidateOutcomes),
                 usage(baselineOutcomes), usage(candidateOutcomes));
     }
 
@@ -170,6 +171,20 @@ final class RepeatedRuns {
         return means;
     }
 
+    private static double[] spreads(Outcome[][] outcomes) {
+        double[] spreads = new double[outcomes.length];
+        for (int i = 0; i < outcomes.length; i++) {
+            double lowest = Double.POSITIVE_INFINITY;
+            double highest = Double.NEGATIVE_INFINITY;
+            for (Outcome outcome : outcomes[i]) {
+                lowest = Math.min(lowest, outcome.score());
+                highest = Math.max(highest, outcome.score());
+            }
+            spreads[i] = outcomes[i].length == 0 ? 0 : highest - lowest;
+        }
+        return spreads;
+    }
+
     private static RunUsage[][] usage(Outcome[][] outcomes) {
         RunUsage[][] usage = new RunUsage[outcomes.length][];
         for (int i = 0; i < outcomes.length; i++) {
@@ -207,10 +222,13 @@ final class RepeatedRuns {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RunFailedException(which + " was interrupted for case " + name, e);
-        } catch (Exception | AssertionError | StackOverflowError e) {
-            // An AssertionError here comes from a numeric scorer misbehaving: turning it into a quiet 0
-            // would skew the result. A stack overflow usually comes from a user's regex on a long
-            // answer, e.g. (.|\n)*.
+        } catch (AssertionError e) {
+            // Pass/fail runs catch their own, so this comes from a scored run. A failed check can't be
+            // a score, and turning it into a quiet 0 would skew the result.
+            throw new RunFailedException(which + " failed for case " + name
+                    + ": a failed check in a scored run stops the comparison, since it can't count as a score", e);
+        } catch (Exception | StackOverflowError e) {
+            // A stack overflow usually comes from a user's regex on a long answer, e.g. (.|\n)*.
             throw new RunFailedException(which + " failed for case " + name, e);
         } finally {
             meter.close();
