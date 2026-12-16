@@ -124,7 +124,7 @@ System.out.println(result.summary());
 
 ## Setup
 
-verdict4j isn't on Maven Central yet. Until it is, build it with `./mvnw install` and use version `0.1.0-SNAPSHOT`:
+verdict4j is on Maven Central. Import the BOM once, then add the modules you need without a version:
 
 ```xml
 <dependencyManagement>
@@ -132,7 +132,7 @@ verdict4j isn't on Maven Central yet. Until it is, build it with `./mvnw install
     <dependency>
       <groupId>io.github.fobrado21</groupId>
       <artifactId>verdict4j-bom</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>0.1.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -168,7 +168,7 @@ It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. verdict4j n
 
 ## Status
 
-Early days. Done: case files, repeated runs (in parallel if you like), exact checks, the paired comparison, the JUnit extension, an OpenAI provider and a Markdown report. Next: the first release, then an AI judge and cost and latency per answer.
+Early days: 0.1.0 is the first release. It has case files, repeated runs (in parallel if you like), exact checks, the paired comparison, the JUnit extension, an OpenAI provider and a Markdown report. Next: an AI judge, and cost and latency per answer.
 
 ## Building
 
