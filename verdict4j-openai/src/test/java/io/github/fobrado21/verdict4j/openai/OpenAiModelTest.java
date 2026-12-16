@@ -11,6 +11,8 @@ import io.github.fobrado21.verdict4j.Case;
 import io.github.fobrado21.verdict4j.Experiment;
 import io.github.fobrado21.verdict4j.ExperimentResult;
 import io.github.fobrado21.verdict4j.ModelRequest;
+import io.github.fobrado21.verdict4j.ModelResponse;
+import io.github.fobrado21.verdict4j.Price;
 import io.github.fobrado21.verdict4j.PromptUnderTest;
 import io.github.fobrado21.verdict4j.RunFailedException;
 import io.github.fobrado21.verdict4j.Verdict;
@@ -18,6 +20,8 @@ import io.github.fobrado21.verdict4j.openai.LocalOpenAiServer.Reply;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalDouble;
+import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -73,6 +77,44 @@ class OpenAiModelTest {
             String answer = OpenAiModel.of(server.client(0), "local").generate(ModelRequest.of("", "x")).text();
 
             assertEquals("Order 4101 ships today.", answer);
+        }
+    }
+
+    @Test
+    void reportsTheTokensTheServerCounted() {
+        try (var server = new LocalOpenAiServer(request -> Reply.content("Order 4101 ships today."))) {
+            ModelResponse response = OpenAiModel.of(server.client(0), "test-model").generate(ModelRequest.of("", "x"));
+
+            assertEquals(OptionalLong.of(10), response.inputTokens());
+            assertEquals(OptionalLong.of(5), response.outputTokens());
+            assertEquals(OptionalDouble.empty(), response.costUsd(), "no price was given");
+        }
+    }
+
+    // Compatible servers may send no usage, or only part of it. Unknown must never read as 0.
+    @Test
+    void leavesTheTokensUnknownWithoutAFullCount() {
+        String noCompletionTokens = "{\"prompt_tokens\": 10, \"total_tokens\": 10}";
+        for (Reply reply : List.of(Reply.minimal("ok"), Reply.withUsage("ok", null), Reply.withUsage("ok", noCompletionTokens))) {
+            try (var server = new LocalOpenAiServer(request -> reply)) {
+                ModelResponse response = OpenAiModel.of(server.client(0), "local").generate(ModelRequest.of("", "x"));
+
+                assertEquals("ok", response.text());
+                assertEquals(OptionalLong.empty(), response.inputTokens(), reply.body());
+                assertEquals(OptionalLong.empty(), response.outputTokens(), reply.body());
+            }
+        }
+    }
+
+    @Test
+    void aPricedOpenAiModelReportsWhatEachAnswerCost() {
+        String usage = "{\"prompt_tokens\": 1200, \"completion_tokens\": 300, \"total_tokens\": 1500}";
+        try (var server = new LocalOpenAiServer(request -> Reply.withUsage("ok", usage))) {
+            ModelResponse response = OpenAiModel.of(server.client(0), "test-model")
+                    .withPrice(Price.usdPerMillionTokens(0.15, 0.60))
+                    .generate(ModelRequest.of("", "x"));
+
+            assertEquals(1200 * 0.15 / 1e6 + 300 * 0.60 / 1e6, response.costUsd().getAsDouble(), 1e-18);
         }
     }
 

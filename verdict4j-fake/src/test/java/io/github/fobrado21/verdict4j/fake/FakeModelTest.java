@@ -11,10 +11,13 @@ import io.github.fobrado21.verdict4j.Experiment;
 import io.github.fobrado21.verdict4j.ExperimentResult;
 import io.github.fobrado21.verdict4j.Model;
 import io.github.fobrado21.verdict4j.ModelRequest;
+import io.github.fobrado21.verdict4j.ModelResponse;
+import io.github.fobrado21.verdict4j.Price;
 import io.github.fobrado21.verdict4j.PromptUnderTest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
@@ -189,5 +192,28 @@ class FakeModelTest {
 
     private static String reply(Model model, String input) {
         return model.generate(ModelRequest.of("Be helpful.", input)).text();
+    }
+
+    // Made-up counts, about one token per four characters, so cost can be tried without a real model.
+    @Test
+    void reportsMadeUpTokenCounts() {
+        FakeModel fake = FakeModel.of(1, request -> 1.0, request -> "12345678", request -> "x");
+
+        ModelResponse response = fake.generate(ModelRequest.of("abcd", "efghi"));
+
+        assertEquals(OptionalLong.of(3), response.inputTokens(), "9 characters in");
+        assertEquals(OptionalLong.of(2), response.outputTokens(), "8 characters out");
+        assertEquals(OptionalLong.of(0),
+                FakeModel.of(1, request -> 1.0, request -> "", request -> "").generate(ModelRequest.of("", "")).outputTokens());
+    }
+
+    @Test
+    void aPricedFakeReportsWhatEachAnswerCost() {
+        Model fake = FakeModel.of(1, request -> 1.0, request -> "12345678", request -> "x")
+                .withPrice(Price.usdPerMillionTokens(1.0, 2.0));
+
+        ModelResponse response = fake.generate(ModelRequest.of("abcd", "efghi"));
+
+        assertEquals((3 * 1.0 + 2 * 2.0) / 1e6, response.costUsd().getAsDouble(), 1e-18);
     }
 }

@@ -159,11 +159,20 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
   - The id is the case's identity. Phase 3 pairs cases across branches by id, never by line position.
 - **Providers are separate modules** behind one small `Model` interface in the core, for example `verdict4j-anthropic` and `verdict4j-openai`. Use only official, documented SDKs and APIs.
   - The interface is `ModelResponse generate(ModelRequest)`, with one blocking call. A request holds a system prompt and one user message.
-  - `ModelRequest` and `ModelResponse` are final classes built with `of(...)`, not records, so fields such as token counts can be added in Phase 2 without breaking providers already compiled against them.
+  - `ModelRequest` and `ModelResponse` are final classes built with `of(...)`, not records, so fields can be added without breaking providers already compiled against them.
+  - **Tokens and cost (Phase 2):** `ModelResponse.of(text, inputTokens, outputTokens)` and `withCostUsd(…)`; the accessors return `OptionalLong`/`OptionalDouble`.
+    - **Unknown is never 0:** a response without counts has no cost, so it can't look free.
+    - **Prices come only from the user:** `Price.usdPerMillionTokens(input, output)`, given with `model.withPrice(price)`. That's a default method, so japicmp counts it compatible, and lambdas, `FakeModel` and `OpenAiModel` all get it.
+    - **No price list ships:** prices change, and a list in a released jar would go stale unnoticed.
+    - **The user's price is final:** it replaces any cost the provider reported, and the last price given wins. Every input token is charged at the input price, so cached-input discounts aren't counted and the cost can come out high.
   - Implementations must be thread-safe.
 - **`verdict4j-openai`** (package `io.github.fobrado21.verdict4j.openai`): `OpenAiModel.fromEnv(model)` or `OpenAiModel.of(client, model)`, plus `withSettings(Consumer<ChatCompletionCreateParams.Builder>)` for temperature, token limits and the like (use case 4). Settings stack, and each call returns a new model.
   - **The Chat Completions API, not Responses,** because OpenAI-compatible servers (Ollama, LM Studio, vLLM) speak it. `fromEnv` reads `OPENAI_API_KEY` and `OPENAI_BASE_URL`. The SDK refuses to build a client without a key, so local servers need `OPENAI_API_KEY` set to any value.
   - An empty system prompt sends no system message. A refusal or an empty reply becomes the answer, so checks fail it and the run scores 0. A response with no message at all stops the comparison. A minimal reply, as compatible servers send (no `refusal`, `logprobs`, `usage` or `created`), parses.
+  - **Token counts come from `usage`, through `_usage()`, `_promptTokens()` and `_completionTokens()`.**
+    - The plain `promptTokens()` returns `long` in SDK 3.x and 4.x but `Optional<Long>` in 5.x, so the raw accessors are the only ones with one signature across versions. The rerun on 3.0.0, 4.17.0 and 5.0.0 passed with them.
+    - No `usage`, or only part of it, leaves the counts unknown.
+    - Ollama's endpoint sends `usage`: a live call on 2026-12-15 reported 22 tokens in and 2 out.
   - **The SDK is `provided` (compiled and tested against 5.4.0, `openai.version`), like JUnit in `verdict4j-junit`.** Users add `com.openai:openai-java` themselves, unless they already have it.
     - Why: as a compile dependency it changed production classpaths. In a plain Maven app on Spring AI's `spring-ai-openai-sdk` 1.1.8, which brings SDK 4.17.0, declaring `verdict4j-openai` first moved the app's runtime SDK to 5.4.0, Kotlin from 1.8 to 2.4 and two Jackson modules, and dropped Apache HttpClient 5. Declared last, nothing moved.
     - With `provided`, both orders leave that classpath identical. In a Spring Boot 4.1.3 app the compile and runtime classpaths are identical too, and one call ran with the SDK on Boot's Kotlin 2.3.21.
@@ -188,6 +197,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
   - An answer depends only on the seed, the request and how many times that request was asked, never on call order.
   - The baseline and candidate get different seeds, so their run noise is independent, and the same pass-rate function, so they share difficulty. One fake given two system prompts also gets independent noise. If the sides shared noise, a no-change comparison would almost never call a winner.
   - The public surface is only the `of(...)` factories and `generate`, because the module is published and that surface is a commitment. A golden test pins the answers for one seed, since examples will print them.
+  - Answers carry made-up token counts, one per four characters (rounded up) of the request and of the answer, so cost can be tried with `withPrice` without a real model.
   - The fake depends on core, so **core's own tests must not use it**: Maven rejects a dependency cycle even in test scope. Core tests use lambdas (`Model` and `Scorer` are functional interfaces) and seeded `java.util.Random` noise. The fake is tested and calibrated in its own module, through public API only.
 - **`Experiment` is the public way to run a comparison:** `Experiment.of(cases).withRuns(5).compare(baseline, candidate, (c, version) -> …)`.
   - A version can be any type: a `PromptUnderTest` (a system prompt and a model), a model, or the user's own pipeline. `CaseRun<V>` is the body of one run.

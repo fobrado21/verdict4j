@@ -5,10 +5,12 @@ import com.openai.client.okhttp.OpenAIOkHttpClient;
 import com.openai.models.chat.completions.ChatCompletion;
 import com.openai.models.chat.completions.ChatCompletionCreateParams;
 import com.openai.models.chat.completions.ChatCompletionMessage;
+import com.openai.models.completions.CompletionUsage;
 import io.github.fobrado21.verdict4j.Model;
 import io.github.fobrado21.verdict4j.ModelRequest;
 import io.github.fobrado21.verdict4j.ModelResponse;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
@@ -75,7 +77,20 @@ public final class OpenAiModel implements Model {
         }
         params.addUserMessage(request.userMessage());
         settings.accept(params);
-        return ModelResponse.of(text(client.chat().completions().create(params.build())));
+        ChatCompletion completion = client.chat().completions().create(params.build());
+        return response(text(completion), completion);
+    }
+
+    // Compatible servers may leave usage out, or send only part of it: then the counts stay
+    // unknown, never 0. promptTokens() turned from long into Optional in SDK 5.0, so this reads the
+    // raw fields, whose signatures are the same in 3.x, 4.x and 5.x.
+    private static ModelResponse response(String text, ChatCompletion completion) {
+        Optional<CompletionUsage> usage = completion._usage().asKnown();
+        Optional<Long> input = usage.flatMap(u -> u._promptTokens().asKnown());
+        Optional<Long> output = usage.flatMap(u -> u._completionTokens().asKnown());
+        return input.isPresent() && output.isPresent()
+                ? ModelResponse.of(text, input.get(), output.get())
+                : ModelResponse.of(text);
     }
 
     // A refusal is how the model answered, so it becomes the answer and checks fail it. No message

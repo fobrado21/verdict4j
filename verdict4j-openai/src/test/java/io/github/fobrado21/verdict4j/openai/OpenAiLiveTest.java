@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.github.fobrado21.verdict4j.ModelRequest;
+import io.github.fobrado21.verdict4j.ModelResponse;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -24,12 +25,14 @@ class OpenAiLiveTest {
         String model = System.getenv("VERDICT4J_OPENAI_MODEL");
         assumeTrue(model != null && !model.isBlank(), "VERDICT4J_OPENAI_MODEL isn't set");
 
-        String answer = OpenAiModel.fromEnv(model)
-                .generate(ModelRequest.of("Reply with one word only.", "Say pong.")).text();
+        ModelResponse response = OpenAiModel.fromEnv(model)
+                .generate(ModelRequest.of("Reply with one word only.", "Say pong."));
 
         // Only that a real call goes through and comes back with text. One answer says nothing about
-        // the model's quality: the first run, on a small local model, answered "Ping".
-        System.out.println("live answer from " + model + ": " + answer);
-        assertFalse(answer.isBlank(), "the model returned an empty answer");
+        // the model's quality: the first run, on a small local model, answered "Ping". Token counts
+        // are printed, not required: a compatible server may not send them.
+        System.out.println("live answer from " + model + ": " + response.text() + " (tokens in "
+                + response.inputTokens() + ", out " + response.outputTokens() + ")");
+        assertFalse(response.text().isBlank(), "the model returned an empty answer");
     }
 }
