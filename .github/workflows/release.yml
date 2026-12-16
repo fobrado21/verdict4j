@@ -1,0 +1,45 @@
+name: Release
+
+# Run by hand from a tag (Actions, Release, Run workflow, then pick the tag). It builds, tests, signs
+# and uploads to the Central Portal, and stops there: publishing is a click on the Portal, because a
+# release on Maven Central can never be changed or removed. See RELEASING.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          # Writes a settings.xml whose "central" server reads these two environment variables.
+          server-id: central
+          server-username: CENTRAL_TOKEN_USERNAME
+          server-password: CENTRAL_TOKEN_PASSWORD
+      - name: Check the tag names the version
+        run: |
+          version=$(./mvnw -B -ntp -q -DforceStdout org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate -Dexpression=project.version)
+          case "$version" in
+            *-SNAPSHOT) echo "::error::$version is a snapshot. Set the release version first."; exit 1 ;;
+          esac
+          if [ "$GITHUB_REF" != "refs/tags/v$version" ]; then
+            echo "::error::The POMs say $version, so run this from the tag v$version, not $GITHUB_REF."
+            exit 1
+          fi
+      # No cache on purpose: a release is built only from what Maven Central serves today.
+      - name: Build, test, sign and upload
+        run: ./mvnw -B -ntp deploy -Prelease
+        env:
+          CENTRAL_TOKEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
+          CENTRAL_TOKEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
+          MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}

@@ -52,7 +52,10 @@ jobs:
       # tests on the compiled classes with another SDK on the classpath: a real binary check.
       - run: ./mvnw -B -ntp surefire:test -pl verdict4j-openai -Djunit.version=${{ matrix.junit }} -Dopenai.version=${{ matrix.openai }}
       # The sample is built like any outside project: no parent, the BOM, its own JUnit (6.0.3).
-      - run: ./mvnw -B -ntp -f samples/support-reply/pom.xml verify
+      # Its POM names the last released verdict4j; this runs it on the version just built instead.
+      - run: |
+          version=$(./mvnw -B -ntp -q -DforceStdout org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate -Dexpression=project.version)
+          ./mvnw -B -ntp -f samples/support-reply/pom.xml verify -Dverdict4j.version="$version"
       # Puts the sample's Markdown report on the run's summary page, so every change shows one.
       - if: matrix.junit == '6.1.3'
         run: cat samples/support-reply/target/verdict4j/report.md >> "$GITHUB_STEP_SUMMARY"

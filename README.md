@@ -178,6 +178,8 @@ You need JDK 17 or newer. Releases are built with JDK 25.
 ./mvnw verify
 ```
 
+How a release reaches Maven Central is in [RELEASING.md](RELEASING.md).
+
 ## License
 
 Apache-2.0, see [LICENSE](LICENSE).
