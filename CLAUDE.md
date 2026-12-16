@@ -82,7 +82,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | Build JDK | 25 | The current LTS. |
 | Bytecode target | **Java 17** (`maven.compiler.release=17`) | Many companies still run Java 17 or 21. A library that needs a newer Java cannot be used by them. Do not use APIs newer than 17 (no virtual threads). For parallel calls, use `java.net.http.HttpClient` async or an executor. |
 | Build tool | Maven 3.10.3, pinned by the Maven wrapper (`mvnw`, with a checksum) | The usual tool with Spring. Users need no install. |
-| CI | GitHub Actions: `./mvnw install`, the OpenAI module's tests rerun on another SDK without recompiling, then the sample. Jobs: JDK 17 with JUnit 5.10.5 and OpenAI SDK 3.0.0; JDK 25 with JUnit 5.10.5 and SDK 5.4.0; JDK 25 with JUnit 6.1.3 and SDK 5.4.0. | 17 proves the code runs on the oldest Java we support; 25 is the release build. The JUnit and SDK versions prove the oldest and the newest we support. |
+| CI | GitHub Actions: `./mvnw install`, the OpenAI module's tests rerun on another SDK without recompiling, then the sample on the version just built (its POM names the last release). Jobs: JDK 17 with JUnit 5.10.5 and OpenAI SDK 3.0.0; JDK 25 with JUnit 5.10.5 and SDK 5.4.0; JDK 25 with JUnit 6.1.3 and SDK 5.4.0. | 17 proves the code runs on the oldest Java we support; 25 is the release build. The JUnit and SDK versions prove the oldest and the newest we support. |
 | JUnit | The floor is **5.10.5** (what Spring Boot 3.3 manages), set by `junit.version`. Everything compiles and tests against it, so the extension can't use newer API; CI also runs on JUnit 6. `verdict4j-junit` has `junit-jupiter-api` as `provided`. | Anyone using the extension already has JUnit, so we never change its version. Checked: a consumer on JUnit 5.11.4 with no BOM keeps 5.11.4. Also checked: a Spring Boot 4.1.3 project on Java 25 (JUnit 6.0.3, Jackson 3) runs a `@Cases` test inside `@SpringBootTest`, with the model as an injected bean. The floor is a judgment, matching the Spring Boot 3.3+ line drawn before. Don't raise `junit.version` casually. |
 | Dependencies | **`verdict4j-core` has zero runtime dependencies.** An enforcer rule (`bannedDependencies` in core's POM) fails the build if one appears. | A test library must not change the user's production classpath. With `jackson-core` as a dependency it did: in a plain Maven project, even from test scope, it replaced an SDK's `jackson-core` 2.19.4 with 2.23.1 (measured). |
 | JSON | Our own strict parser (`Json`, package-private in core). `jackson-core` is a test-only dependency, used to cross-check it. | Our need is small and the grammar never changes. Big libraries keep third-party code off the user's classpath by relocating it inside their own jar (checked in the jars): JUnit Params (a CSV reader), ArchUnit (Guava, ASM), Testcontainers (Jackson, Guava, BouncyCastle) and the AWS SDK (jackson-core). We reach the same goal by writing one small parser instead. The cost: its bugs and security fixes are ours. Relocating Jackson would have cost a shade setup for a multi-release jar, a shipped jar the reactor tests don't run, and a release for every Jackson security fix. Rejected as well: a plain `jackson-core` dependency (the classpath problem above), Jackson 3 and Gson. |
@@ -96,6 +96,8 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | Verdict in JUnit | **Reported, not enforced, by default** (`@Cases(failOn = {})`, decided by the owner on 2026-12-13). `failOn = Verdict.WORSE` opts in. | With no real change, about 1 method in 30 at 40 cases still comes out "worse". With 20 such methods, about 45% of unchanged CI runs would go red, and a rerun often passes. The cost: by default, no regression turns the build red, and the verdict is only in the log. Phase 3 builds the real CI gate. |
 | Core without JUnit | Core's API (`Experiment`, `CaseFile`, `Checks`, `Model`, …) works on its own. The JUnit extension is a thin layer over `Experiment`. | Teams on TestNG, Spock or a plain `main` can use it too. |
 | Test framework (for users) | JUnit Jupiter (JUnit 5 and 6) | What Java teams use. |
+| Releases | Maven Central through the Central Portal (`central-publishing-maven-plugin`), from the Release workflow, run by hand from a tag. It uploads with `autoPublish=false`, so the owner clicks Publish on the Portal. Steps in `RELEASING.md`. | A Central release can never be changed or removed, so a person looks before it's public. The workflow refuses a snapshot or a tag that doesn't name the POMs' version. Run on Linux: on Windows the plugin zips the bundle with backslash paths (seen in the dry run). |
+| Signing | `maven-gpg-plugin` with the pure-Java `bc` signer and `bestPractices`, reading `MAVEN_GPG_KEY` and `MAVEN_GPG_PASSPHRASE` from repository secrets. One primary key that signs, no subkeys. | No GnuPG in CI, and a passphrase in a POM or settings.xml fails the build. Central verifies only against a primary key. No key or token ever passes through a Claude session: the owner makes them and stores them as secrets. |
 | Hosting | None. $0 | It is a library: Maven Central, docs on GitHub Pages, runs in the user's own CI. |
 | Maven groupId | `io.github.fobrado21` | Free, and verified through GitHub. Change it only if a domain is bought. |
 | Open source | Yes, from the first commit | |
@@ -282,6 +284,12 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
       - The fake model, then averaged runs, then the bootstrap (in `verdict4j-fake`). Two fakes with no change: 5.0–5.8%. One fake with two prompts: 5.3–6.0%.
       - On every path, a big gain at 40 cases was called better at least 99.4% of the time and never worse.
 - **The public API stays small.** Everything not meant for users is package-private or in an `internal` package.
+- **What gets published**, set up in the parent POM (and repeated in the BOM's, which has no parent):
+  - Six POMs (the parent too, since the modules name it) and a jar, sources and Javadoc for core, fake, junit and openai.
+  - Sources and Javadoc are built in every build, not only at release, so CI catches a broken Javadoc comment on JDK 17 and 25. Javadoc runs every doclint check but `missing` (an `@param` that repeats the name says nothing) and fails on any warning: a broken `{@link}` fails the build. It leaves out `*.internal` packages.
+  - Maven appends a module's name to an inherited `<url>` and `<scm>` URLs, so core's POM pointed at `github.com/fobrado21/verdict4j/verdict4j-core`. The `child.*.inherit.append.path="false"` attributes on the parent stop it; published URLs can't be fixed later.
+  - `BomTest` (in core, since the BOM has no code) fails the build when the BOM's version differs from the parent's or it doesn't manage every module but itself, in the parent's order. Both failures were seen before it was trusted.
+  - **The dry run (2026-12-15):** the repo copied and set to 0.1.0, signed with a throwaway key made in the session's scratchpad, `deploy -Prelease -DskipUpload=true -Dmaven.install.skip=true`. The bundle held the 18 files above, each with a signature and MD5, SHA-1, SHA-256 and SHA-512. `gpg --verify` passed on all 18, the 72 checksums matched, the Javadoc jar had only public API, and the classes were Java 17 (major 61). Nothing was uploaded.
 
 ## Phases
 
@@ -294,15 +302,11 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | 5. Reach | More providers; adapters for Spring AI and LangChain4j; a Gradle plugin. |
 | 6. History | Quality, cost and latency over time, on a static HTML dashboard. |
 
-**Before the first release:**
-- Set `verdict4j.version` in `samples/support-reply/pom.xml` to the released version, then refresh the numbers in both READMEs from a run of the sample.
-- Add a build check that `verdict4j-bom` has the project's version and lists every published module. It has no parent and the reactor never uses it, so nothing catches drift today.
-- The BOM inherits no signing or publishing configuration from the parent, so give it its own.
-- Sources and Javadoc jars, signing, and Central Portal publishing. Leave `internal` packages out of the Javadoc.
+**Before the first release:** the owner's one-time setup in `RELEASING.md` (the namespace on the Portal, a token, a signing key, four repository secrets). Then the release steps there, for 0.1.0.
 
 **Where Phase 1 stands:**
 - Done: case files, repeated runs, exact checks, the paired bootstrap and verdict, the console summary and Markdown report, the JUnit extension, the fake model, the sample project, a README with a quick start, and the OpenAI provider.
-- Left: the release setup above. Then tag `v0.1.0`.
+- Left: the first release, `v0.1.0`, once the owner's setup is done.
 - Also done, though not a Phase 1 item: parallel calls (`concurrency`).
 
 **Phase 1 is done when:**
