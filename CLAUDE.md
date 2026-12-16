@@ -295,26 +295,21 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 
 | Phase | Scope |
 |---|---|
-| **1. Core** (now) | The case dataset (JSONL); repeated runs; exact checks; the paired bootstrap comparison and the verdict; a console and Markdown report; the JUnit extension; the fake model; one real provider. |
-| 2. Judge + cost | The blind AI judge with a measure of its reliability (score the same answer twice); tokens, cost and latency; a response cache, so the baseline is not paid for twice. |
+| **1. Core** (done: 0.1.0) | The case dataset (JSONL); repeated runs; exact checks; the paired bootstrap comparison and the verdict; a console and Markdown report; the JUnit extension; the fake model; one real provider. |
+| **2. Judge + cost** (next) | The blind AI judge with a measure of its reliability (score the same answer twice); tokens, cost and latency; a response cache, so the baseline is not paid for twice. |
 | 3. CI | A Maven plugin that takes the baseline from a git branch; a GitHub Action that posts the comparison on the pull request. |
 | 4. Smart runs | Estimate how many cases settle an unclear result; stop early when the result is confident; a budget cap. |
 | 5. Reach | More providers; adapters for Spring AI and LangChain4j; a Gradle plugin. |
 | 6. History | Quality, cost and latency over time, on a static HTML dashboard. |
 
-**Before the first release:** the owner's one-time setup in `RELEASING.md` (the namespace on the Portal, a token, a signing key, four repository secrets). Then the release steps there, for 0.1.0.
-
-**Where Phase 1 stands:**
-- Done: case files, repeated runs, exact checks, the paired bootstrap and verdict, the console summary and Markdown report, the JUnit extension, the fake model, the sample project, a README with a quick start, and the OpenAI provider.
-- Left: the first release, `v0.1.0`, once the owner's setup is done.
-- Also done, though not a Phase 1 item: parallel calls (`concurrency`).
-
-**Phase 1 is done when:**
-- `./mvnw verify` passes on a clean machine with JDK 25.
-- The jars target Java 17.
-- A sample project in the repo runs a before/after comparison against the fake model and prints a verdict.
-- The calibration tests for the statistics pass.
-- The README explains the idea, a quick start and the verdict in plain words.
+**Releases:** `main` is at `0.2.0-SNAPSHOT`. Steps in `RELEASING.md`.
+- **0.1.0**, the first and all of Phase 1, plus parallel calls. Published to Maven Central on 2026-12-15 (the owner's time; 03:2x UTC on the 16th), tag `v0.1.0` on `6ad3605`.
+- What the first real release showed:
+  - Signing up to the Portal with GitHub granted `io.github.fobrado21` with no extra step.
+  - A mistyped fingerprint made `gh secret set` store an empty `MAVEN_GPG_KEY` and still report success; `RELEASING.md` now guards the export.
+  - keyserver.ubuntu.com served the new key on some requests only for about 10 minutes (3 of 10, then 11 of 20), then on all of them.
+  - The Portal validated the first upload, with the POM metadata inherited from the parent. The workflow took 48 s to build, test, sign and upload.
+  - Maven Central served all 18 files within 10 minutes of Publish, each signature valid against the owner's key. The sample, built as an outside project with nothing local to fall back on, then ran on 0.1.0 from Central and gave its usual verdicts.
 
 ## How to work here
 
