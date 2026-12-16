@@ -14,4 +14,13 @@ public interface Model {
      * doesn't retry, and a failed call stops the comparison.
      */
     ModelResponse generate(ModelRequest request);
+
+    /**
+     * This model, with what each answer cost worked out from its token counts at {@code price}. It
+     * replaces any cost the model reported, so the last price given wins. An answer without token
+     * counts keeps an unknown cost; it's never taken as free.
+     */
+    default Model withPrice(Price price) {
+        return new PricedModel(this, price);
+    }
 }

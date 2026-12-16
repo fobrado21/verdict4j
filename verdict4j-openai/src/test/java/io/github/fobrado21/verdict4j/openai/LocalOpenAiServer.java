@@ -53,13 +53,21 @@ final class LocalOpenAiServer implements AutoCloseable {
             return new Reply(429, "{\"error\": {\"message\": \"slow down\", \"type\": \"rate_limit\"}}", "10");
         }
 
+        /** A full reply with your own usage object, or none when {@code usage} is null. */
+        static Reply withUsage(String content, String usage) {
+            return completion(quote(content), "null", usage);
+        }
+
         private static Reply completion(String content, String refusal) {
+            return completion(content, refusal, "{\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}");
+        }
+
+        private static Reply completion(String content, String refusal, String usage) {
             return new Reply(200, """
                     {"id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": "test-model",
                      "choices": [{"index": 0, "finish_reason": "stop", "logprobs": null,
-                                  "message": {"role": "assistant", "content": %s, "refusal": %s}}],
-                     "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}
-                    """.formatted(content, refusal), null);
+                                  "message": {"role": "assistant", "content": %s, "refusal": %s}}]%s}
+                    """.formatted(content, refusal, usage == null ? "" : ", \"usage\": " + usage), null);
         }
 
         private static String quote(String text) {

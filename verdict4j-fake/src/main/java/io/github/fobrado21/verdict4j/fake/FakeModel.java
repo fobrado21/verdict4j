@@ -23,6 +23,9 @@ import java.util.function.ToDoubleFunction;
  * comparison looks more certain than it should. One fake given two different system prompts
  * already behaves like two independent versions.
  *
+ * <p>Answers come with made-up token counts, about one token per four characters of the request
+ * and of the answer, so cost can be tried with {@link Model#withPrice} before paying for a model.
+ *
  * <p>Thread-safe.
  */
 public final class FakeModel implements Model {
@@ -78,7 +81,14 @@ public final class FakeModel implements Model {
         h = mix(h + request.userMessage().hashCode());
         h = mix(h + asked);
         boolean right = uniform(h) < rate;
-        return ModelResponse.of(right ? rightAnswer.apply(request) : wrongAnswer.apply(request));
+        String answer = right ? rightAnswer.apply(request) : wrongAnswer.apply(request);
+        return ModelResponse.of(answer,
+                tokens(request.systemPrompt().length() + request.userMessage().length()), tokens(answer.length()));
+    }
+
+    // Roughly how English text splits into tokens; real tokenizers differ by model.
+    private static long tokens(long characters) {
+        return (characters + 3) / 4;
     }
 
     int calls() {
