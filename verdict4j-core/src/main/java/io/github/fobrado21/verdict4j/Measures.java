@@ -16,6 +16,9 @@ final class Measures {
     final int untimedRuns;
     final int runsWithoutTokens;
     final int runsWithoutCost;
+    final int cachedAnswers;
+    final int newAnswers;
+    final double newCostUsd;
     final Change latencySeconds;
     final Change inputTokens;
     final Change outputTokens;
@@ -28,6 +31,10 @@ final class Measures {
         untimedRuns = count(baseline, usage -> !usage.timed()) + count(candidate, usage -> !usage.timed());
         runsWithoutTokens = count(baseline, usage -> !usage.tokensKnown()) + count(candidate, usage -> !usage.tokensKnown());
         runsWithoutCost = count(baseline, usage -> !usage.costKnown()) + count(candidate, usage -> !usage.costKnown());
+        cachedAnswers = count(baseline, RunUsage::fromCache) + count(candidate, RunUsage::fromCache);
+        newAnswers = count(baseline, usage -> usage.timed() && !usage.fromCache())
+                + count(candidate, usage -> usage.timed() && !usage.fromCache());
+        newCostUsd = sum(baseline, RunUsage::newCostUsd) + sum(candidate, RunUsage::newCostUsd);
         latencySeconds = untimedRuns > 0 ? null
                 : change(bootstrap, baseline, candidate, usage -> usage.nanos() / 1e9);
         inputTokens = runsWithoutTokens > 0 ? null
@@ -52,6 +59,16 @@ final class Measures {
 
     boolean anyCost() {
         return runsWithoutCost < runs;
+    }
+
+    private static double sum(RunUsage[][] usage, ToDoubleFunction<RunUsage> value) {
+        double sum = 0;
+        for (RunUsage[] runs : usage) {
+            for (RunUsage run : runs) {
+                sum += value.applyAsDouble(run);
+            }
+        }
+        return sum;
     }
 
     private static int count(RunUsage[][] usage, Predicate<RunUsage> which) {

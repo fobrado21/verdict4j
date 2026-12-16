@@ -4,6 +4,7 @@ import io.github.fobrado21.verdict4j.Case;
 import io.github.fobrado21.verdict4j.CaseFile;
 import io.github.fobrado21.verdict4j.Experiment;
 import io.github.fobrado21.verdict4j.ExperimentResult;
+import io.github.fobrado21.verdict4j.ResponseCache;
 import io.github.fobrado21.verdict4j.RunFailedException;
 import io.github.fobrado21.verdict4j.Verdict;
 import java.io.IOException;
@@ -43,6 +44,9 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
     /** JUnit configuration parameter: where the Markdown report goes; empty turns it off. */
     static final String REPORT_FILE = "verdict4j.report.file";
     static final String DEFAULT_REPORT_FILE = "target/verdict4j/report.md";
+
+    /** JUnit configuration parameter: "memory" (the default) keeps answers for the test run, "off" doesn't. */
+    static final String CACHE = "verdict4j.cache";
 
     @Override
     public boolean supportsParameter(ParameterContext parameter, ExtensionContext context) {
@@ -86,6 +90,10 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         try {
             experiment = Experiment.of(cases).withRuns(settings.get().runs())
                     .withConcurrency(settings.get().concurrency());
+            ResponseCache cache = cache(context);
+            if (cache != null) {
+                experiment = experiment.withCache(cache);
+            }
         } catch (IllegalArgumentException e) {
             throw new ExtensionConfigurationException(settings.get().value() + ": " + e.getMessage(), e);
         }
@@ -127,6 +135,22 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
             }
         } catch (RuntimeException e) {
             System.err.println("verdict4j: couldn't write the report: " + e);
+        }
+    }
+
+    // One cache per test run, like the report: a second @Cases method over the same versions takes
+    // the first one's answers instead of paying for them again.
+    private static ResponseCache cache(ExtensionContext context) {
+        String setting = context.getConfigurationParameter(CACHE).orElse("memory").trim();
+        switch (setting) {
+            case "memory":
+                return context.getRoot().getStore(NAMESPACE)
+                        .getOrComputeIfAbsent(ResponseCache.class.getName(), key -> ResponseCache.inMemory(), ResponseCache.class);
+            case "off":
+                return null;
+            default:
+                throw new ExtensionConfigurationException(
+                        CACHE + " must be \"memory\" or \"off\", got \"" + setting + "\"");
         }
     }
 

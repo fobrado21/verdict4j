@@ -30,6 +30,7 @@ final class RepeatedRuns {
     private final int runs;
     private final PairedBootstrap bootstrap;
     private final int concurrency;
+    private final ResponseCache cache;
 
     RepeatedRuns(int runs) {
         this(runs, new PairedBootstrap(), 1);
@@ -40,6 +41,11 @@ final class RepeatedRuns {
     }
 
     RepeatedRuns(int runs, PairedBootstrap bootstrap, int concurrency) {
+        this(runs, bootstrap, concurrency, null);
+    }
+
+    /** @param cache where model answers are kept between comparisons, or null for none */
+    RepeatedRuns(int runs, PairedBootstrap bootstrap, int concurrency, ResponseCache cache) {
         if (runs < 1) {
             throw new IllegalArgumentException("runs must be at least 1, got " + runs);
         }
@@ -49,6 +55,7 @@ final class RepeatedRuns {
         this.runs = runs;
         this.bootstrap = Objects.requireNonNull(bootstrap, "bootstrap");
         this.concurrency = concurrency;
+        this.cache = cache;
     }
 
     <C> Comparison compare(List<C> cases, Scorer<C> baseline, Scorer<C> candidate) {
@@ -194,7 +201,7 @@ final class RepeatedRuns {
         Outcome outcome;
         // Read whatever the run did, failed check or not: a wrong answer was paid for too. Closed in
         // finally, because pool threads go on to other runs.
-        RunMeter meter = RunMeter.open();
+        RunMeter meter = RunMeter.open(side, testCase instanceof Case c ? c.id() : "#" + index, run, cache);
         try {
             outcome = trial.run(testCase);
         } catch (InterruptedException e) {

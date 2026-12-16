@@ -31,12 +31,14 @@ public final class Experiment {
     private final int runs;
     private final int concurrency;
     private final PairedBootstrap bootstrap;
+    private final ResponseCache cache;
 
-    private Experiment(List<Case> cases, int runs, int concurrency, PairedBootstrap bootstrap) {
+    private Experiment(List<Case> cases, int runs, int concurrency, PairedBootstrap bootstrap, ResponseCache cache) {
         this.cases = cases;
         this.runs = runs;
         this.concurrency = concurrency;
         this.bootstrap = bootstrap;
+        this.cache = cache;
     }
 
     /**
@@ -55,7 +57,7 @@ public final class Experiment {
                 throw new IllegalArgumentException("two cases have the id \"" + c.id() + "\"");
             }
         }
-        return new Experiment(copy, DEFAULT_RUNS, 1, new PairedBootstrap());
+        return new Experiment(copy, DEFAULT_RUNS, 1, new PairedBootstrap(), null);
     }
 
     /** How many times each case runs on each version. The default is 5. */
@@ -63,7 +65,7 @@ public final class Experiment {
         if (runs < 1) {
             throw new IllegalArgumentException("runs must be at least 1, got " + runs);
         }
-        return new Experiment(cases, runs, concurrency, bootstrap);
+        return new Experiment(cases, runs, concurrency, bootstrap, cache);
     }
 
     /**
@@ -80,12 +82,22 @@ public final class Experiment {
         if (concurrency < 1) {
             throw new IllegalArgumentException("concurrency must be at least 1, got " + concurrency);
         }
-        return new Experiment(cases, runs, concurrency, bootstrap);
+        return new Experiment(cases, runs, concurrency, bootstrap, cache);
     }
 
     /** The statistics settings: resamples, confidence level and seed. */
     public Experiment withBootstrap(PairedBootstrap bootstrap) {
-        return new Experiment(cases, runs, concurrency, Objects.requireNonNull(bootstrap, "bootstrap"));
+        return new Experiment(cases, runs, concurrency, Objects.requireNonNull(bootstrap, "bootstrap"), cache);
+    }
+
+    /**
+     * Keeps the model's answers in {@code cache} and takes them from there when this or another
+     * comparison asked the same before: a second metric over the same versions then pays for nothing.
+     * Each side, case, run and call keeps its own answer, so nothing is shared that shouldn't be. Off
+     * by default; see {@link ResponseCache}.
+     */
+    public Experiment withCache(ResponseCache cache) {
+        return new Experiment(cases, runs, concurrency, bootstrap, Objects.requireNonNull(cache, "cache"));
     }
 
     /**
@@ -97,7 +109,7 @@ public final class Experiment {
         Objects.requireNonNull(baseline, "baseline");
         Objects.requireNonNull(candidate, "candidate");
         Objects.requireNonNull(run, "run");
-        PairedScores scores = new RepeatedRuns(runs, bootstrap, concurrency)
+        PairedScores scores = new RepeatedRuns(runs, bootstrap, concurrency, cache)
                 .passFail(cases, c -> run.run(c, baseline), c -> run.run(c, candidate));
         Comparison comparison = bootstrap.compare(scores.baseline(), scores.candidate());
 

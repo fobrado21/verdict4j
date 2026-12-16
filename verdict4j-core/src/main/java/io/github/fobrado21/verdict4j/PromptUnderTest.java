@@ -56,17 +56,32 @@ public final class PromptUnderTest {
      * Sends {@code input} with this prompt and returns the model's answer.
      *
      * <p>During a comparison, each call is timed and its tokens and cost are added to the run it
-     * belongs to. Only calls made on the run's own thread count; from another thread the run reads
-     * as not measured.
+     * belongs to, and with a {@link ResponseCache} the answer is kept for that run. Only calls made on
+     * the run's own thread count; from another thread the run reads as not measured.
      */
     public String run(String input) {
         ModelRequest request = ModelRequest.of(systemPrompt, Objects.requireNonNull(input, "input"));
+        RunMeter meter = RunMeter.current();
+        ResponseCache cache = meter == null ? null : meter.cache();
+        if (cache == null) {
+            ResponseCache.Recorded call = call(model, request);
+            RunMeter.record(call.nanos(), call.response(), false);
+            return call.response().text();
+        }
+        // The cache keeps what the model itself answered and prices it afterwards, so a new price
+        // needs no new call.
+        Model unpriced = PricedModel.unpriced(model);
+        ResponseCache.Answer answer = cache.answer(meter.slot(unpriced, request), () -> call(unpriced, request));
+        ModelResponse response = PricedModel.priced(model, answer.recorded().response());
+        RunMeter.record(answer.recorded().nanos(), response, answer.fromCache());
+        return response.text();
+    }
+
+    private static ResponseCache.Recorded call(Model model, ModelRequest request) {
         long start = RunMeter.now();
         ModelResponse response = model.generate(request);
         long nanos = RunMeter.now() - start;
-        Objects.requireNonNull(response, () -> model + " returned no response");
-        RunMeter.record(nanos, response);
-        return response.text();
+        return new ResponseCache.Recorded(Objects.requireNonNull(response, () -> model + " returned no response"), nanos);
     }
 
     public String systemPrompt() {
