@@ -178,6 +178,8 @@ You need JDK 17 or newer. Releases are built with JDK 25.
 ./mvnw verify
 ```
 
+`verify` also compares the public API with the last release, which it downloads from Maven Central, and fails on a change that would break code built against it. To build offline, add `-Djapicmp.skip`.
+
 How a release reaches Maven Central is in [RELEASING.md](RELEASING.md).
 
 ## License

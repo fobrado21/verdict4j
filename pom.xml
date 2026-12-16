@@ -60,6 +60,9 @@
     <!-- The oldest JUnit we support (what Spring Boot 3.3 manages). The JUnit extension is compiled
          against it so it never uses newer API; CI also runs everything on the newest JUnit. -->
     <junit.version>5.10.5</junit.version>
+    <!-- The last release. The build fails on any change to the public API that would break code
+         compiled against it; see CLAUDE.md. Set it to each new release in RELEASING.md's last step. -->
+    <verdict4j.api.baseline>0.1.0</verdict4j.api.baseline>
   </properties>
 
   <dependencyManagement>
@@ -156,6 +159,11 @@
           <artifactId>central-publishing-maven-plugin</artifactId>
           <version>0.12.0</version>
         </plugin>
+        <plugin>
+          <groupId>com.github.siom79.japicmp</groupId>
+          <artifactId>japicmp-maven-plugin</artifactId>
+          <version>0.28.0</version>
+        </plugin>
       </plugins>
     </pluginManagement>
 
@@ -209,6 +217,41 @@
             </goals>
           </execution>
         </executions>
+      </plugin>
+      <!-- Compares each jar's public API with the last release from Maven Central and fails on a
+           change that would break code compiled against it: a removed or changed method, a new
+           abstract method in an interface users implement. Adding is fine. -->
+      <plugin>
+        <groupId>com.github.siom79.japicmp</groupId>
+        <artifactId>japicmp-maven-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>api-compatibility</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>cmp</goal>
+            </goals>
+          </execution>
+        </executions>
+        <configuration>
+          <oldVersion>
+            <dependency>
+              <groupId>${project.groupId}</groupId>
+              <artifactId>${project.artifactId}</artifactId>
+              <version>${verdict4j.api.baseline}</version>
+            </dependency>
+          </oldVersion>
+          <parameter>
+            <breakBuildOnBinaryIncompatibleModifications>true</breakBuildOnBinaryIncompatibleModifications>
+            <breakBuildOnSourceIncompatibleModifications>true</breakBuildOnSourceIncompatibleModifications>
+            <onlyModified>true</onlyModified>
+            <skipPomModules>true</skipPomModules>
+            <excludes>
+              <exclude>io.github.fobrado21.verdict4j.internal</exclude>
+              <exclude>io.github.fobrado21.verdict4j.internal.*</exclude>
+            </excludes>
+          </parameter>
+        </configuration>
       </plugin>
     </plugins>
   </build>
