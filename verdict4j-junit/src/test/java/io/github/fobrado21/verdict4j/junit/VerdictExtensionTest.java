@@ -2,6 +2,7 @@ package io.github.fobrado21.verdict4j.junit;
 
 import static io.github.fobrado21.verdict4j.Checks.check;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
@@ -27,7 +28,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.extension.ExtensionConfigurationException;
 import org.junit.jupiter.api.extension.ParameterResolutionException;
@@ -358,6 +361,73 @@ class VerdictExtensionTest {
         assertTrue(report.contains("\ncost       "), report);
         assertTrue(report.contains("\nspent      "), report);
         assertTrue(report.contains(" on 160 answers"), report);
+    }
+
+    // Two metrics over the same versions in one test run: the second makes no calls.
+    @Test
+    void twoMetricsOnTheSameVersionsShareTheirAnswers() {
+        TwoMetrics.CALLS.set(0);
+
+        Events events = run(TwoMetrics.class);
+
+        events.assertStatistics(stats -> stats.started(2).succeeded(2));
+        assertEquals(40 * 2 * 2, TwoMetrics.CALLS.get(), "40 cases, 2 runs, 2 sides, once");
+        List<String> summaries = events.reportingEntryPublished().stream()
+                .map(event -> event.getRequiredPayload(ReportEntry.class).getKeyValuePairs().get("verdict4j"))
+                .toList();
+        assertFalse(summaries.get(0).contains("cache"), summaries.get(0));
+        assertTrue(summaries.get(1).contains("\ncache      all 160 answers came from the cache"), summaries.get(1));
+    }
+
+    @Test
+    void theCacheCanBeTurnedOff() {
+        TwoMetrics.CALLS.set(0);
+
+        EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.cache", "off")
+                .configurationParameter("verdict4j.report.file", "")
+                .selectors(selectClass(TwoMetrics.class))
+                .execute().testEvents().assertStatistics(stats -> stats.started(2).succeeded(2));
+
+        assertEquals(2 * 40 * 2 * 2, TwoMetrics.CALLS.get());
+    }
+
+    @Test
+    void theCacheSettingMustBeKnown() {
+        EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.cache", "disk")
+                .configurationParameter("verdict4j.report.file", "")
+                .selectors(selectClass(TwoMetrics.class))
+                .execute().testEvents().assertStatistics(stats -> stats.started(2).failed(2));
+    }
+
+    @TestMethodOrder(MethodOrderer.MethodName.class)
+    static class TwoMetrics {
+        static final AtomicInteger CALLS = new AtomicInteger();
+        static final Model MODEL = request -> {
+            CALLS.incrementAndGet();
+            return ModelResponse.of("Order " + request.userMessage().replaceAll("\\D", ""), 30, 10);
+        };
+
+        @Baseline
+        static PromptUnderTest before() {
+            return PromptUnderTest.of("Answer.", MODEL);
+        }
+
+        @Candidate
+        static PromptUnderTest after() {
+            return PromptUnderTest.of("Answer briefly.", MODEL);
+        }
+
+        @Cases(value = "cases/orders.jsonl", runs = 2)
+        void a_repeatsTheOrderNumber(Case c, PromptUnderTest reply) {
+            reply.run(c.input());
+        }
+
+        @Cases(value = "cases/orders.jsonl", runs = 2)
+        void b_staysShort(Case c, PromptUnderTest reply) {
+            reply.run(c.input());
+        }
     }
 
     static class PricedInParallel {
