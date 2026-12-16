@@ -201,7 +201,8 @@ class RepeatedRunsTest {
         RunFailedException failure = assertThrows(RunFailedException.class,
                 () -> new RepeatedRuns(1).score(CASES, input -> { throw new AssertionError("oops"); }, input -> 1));
 
-        assertEquals("baseline run 1 of 1 failed for case 0", failure.getMessage());
+        assertEquals("baseline run 1 of 1 failed for case 0: a failed check in a scored run stops the comparison, "
+                + "since it can't count as a score", failure.getMessage());
         assertInstanceOf(AssertionError.class, failure.getCause());
     }
 

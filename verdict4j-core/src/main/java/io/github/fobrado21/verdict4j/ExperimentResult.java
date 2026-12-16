@@ -24,13 +24,16 @@ public final class ExperimentResult {
 
     private final int runs;
     private final int concurrency;
+    private final boolean scored;
     private final Comparison comparison;
     private final List<CaseResult> cases;
     private final Measures measures;
 
-    ExperimentResult(int runs, int concurrency, Comparison comparison, List<CaseResult> cases, Measures measures) {
+    ExperimentResult(int runs, int concurrency, boolean scored, Comparison comparison, List<CaseResult> cases,
+            Measures measures) {
         this.runs = runs;
         this.concurrency = concurrency;
+        this.scored = scored;
         this.comparison = Objects.requireNonNull(comparison, "comparison");
         this.cases = List.copyOf(cases);
         this.measures = Objects.requireNonNull(measures, "measures");
@@ -41,7 +44,15 @@ public final class ExperimentResult {
         return runs;
     }
 
-    /** The pass rates on both sides, the interval for the change, and the verdict. */
+    /**
+     * True when each run was scored with a number ({@link Experiment#compareScores}), false when it
+     * passed or failed. It says whether {@link #comparison()} holds average scores or pass rates.
+     */
+    public boolean scored() {
+        return scored;
+    }
+
+    /** The pass rates or average scores on both sides, the interval for the change, and the verdict. */
     public Comparison comparison() {
         return comparison;
     }
@@ -80,7 +91,7 @@ public final class ExperimentResult {
 
     /** True when no run passed on either side, which usually means the test itself is broken. */
     public boolean everyRunFailed() {
-        return cases.stream().allMatch(c -> c.baselinePassed() == 0 && c.candidatePassed() == 0);
+        return !scored && cases.stream().allMatch(c -> c.baselineMean() == 0 && c.candidateMean() == 0);
     }
 
     /**
@@ -102,12 +113,12 @@ public final class ExperimentResult {
     public String summary() {
         StringBuilder text = new StringBuilder();
         text.append(cases.size()).append(" cases, ").append(runs).append(runs == 1 ? " run each\n" : " runs each\n");
-        line(text, "baseline", percent(comparison.baselineMean()) + " of runs passed");
-        line(text, "candidate", percent(comparison.candidateMean()) + " of runs passed");
+        line(text, "baseline", value(comparison.baselineMean()) + (scored ? " average score" : " of runs passed"));
+        line(text, "candidate", value(comparison.candidateMean()) + (scored ? " average score" : " of runs passed"));
         ConfidenceInterval interval = comparison.interval();
-        line(text, "change", points(comparison.difference()) + " points, "
+        line(text, "change", delta(comparison.difference()) + (scored ? ", " : " points, ")
                 + Math.round(interval.level() * 100) + "% interval "
-                + points(interval.lower()) + " to " + points(interval.upper()));
+                + delta(interval.lower()) + " to " + delta(interval.upper()));
         text.append(String.format(Locale.ROOT, "%-10s %s", "verdict", words(comparison.verdict())));
 
         // Only under "worse": at a high pass rate a case or two always loses a run, and under any
@@ -115,9 +126,15 @@ public final class ExperimentResult {
         List<CaseResult> worse = comparison.verdict() == Verdict.WORSE ? casesThatGotWorse() : List.of();
         for (int i = 0; i < Math.min(worse.size(), WORST_CASES_SHOWN); i++) {
             CaseResult c = worse.get(i);
-            text.append('\n').append(String.format(Locale.ROOT, "%-10s %s: %d/%d -> %d/%d runs passed (%s)",
-                    i == 0 ? "got worse" : "", c.testCase().id(), c.baselinePassed(), runs, c.candidatePassed(), runs,
-                    firstReason(c.candidateFailures())));
+            String label = i == 0 ? "got worse" : "";
+            if (scored) {
+                text.append('\n').append(String.format(Locale.ROOT, "%-10s %s: %s -> %s average score",
+                        label, c.testCase().id(), value(c.baselineMean()), value(c.candidateMean())));
+            } else {
+                text.append('\n').append(String.format(Locale.ROOT, "%-10s %s: %d/%d -> %d/%d runs passed (%s)",
+                        label, c.testCase().id(), c.baselinePassed(), runs, c.candidatePassed(), runs,
+                        firstReason(c.candidateFailures())));
+            }
         }
         if (worse.size() > WORST_CASES_SHOWN) {
             text.append('\n').append(String.format(Locale.ROOT, "%-10s and %d more", "", worse.size() - WORST_CASES_SHOWN));
@@ -139,6 +156,8 @@ public final class ExperimentResult {
             text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "warning",
                     BROKEN_TEST + " First failure (" + first.testCase().id() + "): "
                             + firstReason(first.baselineFailures())));
+        } else if (everyRunScoredTheSame()) {
+            text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "warning", sameScoreWarning()));
         } else if (runsAddedNothing()) {
             text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "note", runsAddedNothingNote()));
         }
@@ -150,20 +169,43 @@ public final class ExperimentResult {
     /** Cases whose candidate passed fewer runs than its baseline, the biggest drop first. */
     List<CaseResult> casesThatGotWorse() {
         return cases.stream()
-                .filter(c -> c.candidatePassed() < c.baselinePassed())
-                .sorted(Comparator.comparingInt((CaseResult c) -> c.candidatePassed() - c.baselinePassed()))
+                .filter(c -> c.candidateMean() < c.baselineMean())
+                .sorted(Comparator.comparingDouble((CaseResult c) -> c.candidateMean() - c.baselineMean()))
                 .toList();
+    }
+
+    // Every run on both sides got one and the same score: usually a scorer that isn't scoring, such
+    // as a judge whose replies all come out as one number.
+    boolean everyRunScoredTheSame() {
+        return scored && !cases.isEmpty() && cases.stream().noneMatch(CaseResult::varied)
+                && cases.stream().allMatch(c -> c.baselineMean() == cases.get(0).baselineMean()
+                        && c.candidateMean() == cases.get(0).baselineMean());
+    }
+
+    String sameScoreWarning() {
+        return "every run on both sides scored " + value(cases.get(0).baselineMean())
+                + ", so the scorer probably isn't telling answers apart";
     }
 
     // No case varied between runs, so 1 run per case gives exactly these per-case scores, so exactly
     // this verdict. Not worth saying with 1 run, or when every run failed (the warning covers that).
     boolean runsAddedNothing() {
-        return runs > 1 && !everyRunFailed() && noCaseVaried();
+        return runs > 1 && !everyRunFailed() && !everyRunScoredTheSame() && noCaseVaried();
     }
 
     String runsAddedNothingNote() {
-        return "every case gave the same result on all " + runs + " runs, on both sides: 1 run per case "
-                + "would have given this result with " + runs + " times fewer calls";
+        return "every case gave the same " + (scored ? "score" : "result") + " on all " + runs
+                + " runs, on both sides: 1 run per case would have given this result with " + runs + " times fewer calls";
+    }
+
+    /** A side's average as this kind of comparison shows it: "92.0%" or "3.50". */
+    String value(double mean) {
+        return scored ? String.format(Locale.ROOT, "%.2f", mean + 0.0) : percent(mean);
+    }
+
+    /** A change as this kind of comparison shows it: "+5.0" points or "+0.50". */
+    String delta(double change) {
+        return scored ? String.format(Locale.ROOT, "%+.2f", change + 0.0) : points(change);
     }
 
     /** One measure, ready to print: its name, both sides per answer, and the change. */
@@ -302,8 +344,7 @@ public final class ExperimentResult {
     }
 
     private boolean noCaseVaried() {
-        return cases.stream().allMatch(c -> (c.baselinePassed() == 0 || c.baselinePassed() == runs)
-                && (c.candidatePassed() == 0 || c.candidatePassed() == runs));
+        return cases.stream().noneMatch(CaseResult::varied);
     }
 
     static String firstReason(List<String> failures) {

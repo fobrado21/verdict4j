@@ -1,5 +1,6 @@
 package io.github.fobrado21.verdict4j;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -22,6 +23,10 @@ public final class MarkdownReport {
             | Case | Baseline | Candidate | Why the candidate failed (first time) |
             |---|---:|---:|---|
             """;
+    private static final String SCORED_CASE_TABLE_HEADER = """
+            | Case | Baseline | Candidate |
+            |---|---:|---:|
+            """;
 
     private MarkdownReport() {}
 
@@ -41,16 +46,15 @@ public final class MarkdownReport {
         results.forEach((title, result) -> {
             Comparison comparison = result.comparison();
             md.append("| ").append(cell(title))
-                    .append(" | ").append(ExperimentResult.percent(comparison.baselineMean()))
-                    .append(" | ").append(ExperimentResult.percent(comparison.candidateMean()))
-                    .append(" | ").append(ExperimentResult.points(comparison.difference()))
-                    .append(" | ").append(interval(comparison.interval())).append(" (").append(level(comparison)).append(")")
+                    .append(" | ").append(result.value(comparison.baselineMean()))
+                    .append(" | ").append(result.value(comparison.candidateMean()))
+                    .append(" | ").append(result.delta(comparison.difference()))
+                    .append(" | ").append(interval(result)).append(" (").append(level(comparison)).append(")")
                     .append(" | ").append(marker(comparison.verdict())).append(' ')
                     .append(ExperimentResult.words(comparison.verdict()))
                     .append(" |\n");
         });
-        md.append("\nPass rates are the share of runs that passed, and changes are in percentage points. ")
-                .append("A verdict needs the whole interval on one side of zero.\n");
+        md.append('\n').append(legend(results.values())).append("A verdict needs the whole interval on one side of zero.\n");
         results.forEach((title, result) -> section(md, title, result));
         return md.toString();
     }
@@ -60,10 +64,11 @@ public final class MarkdownReport {
         int runs = result.runs();
         md.append("\n## ").append(code(title)).append("\n\n")
                 .append(marker(comparison.verdict())).append(" **").append(ExperimentResult.words(comparison.verdict()))
-                .append("**: ").append(ExperimentResult.percent(comparison.baselineMean())).append(" → ")
-                .append(ExperimentResult.percent(comparison.candidateMean())).append(" of runs passed (")
-                .append(ExperimentResult.points(comparison.difference())).append(" points, ").append(level(comparison))
-                .append(" interval ").append(interval(comparison.interval())).append("), on ")
+                .append("**: ").append(result.value(comparison.baselineMean())).append(" → ")
+                .append(result.value(comparison.candidateMean()))
+                .append(result.scored() ? " average score (" : " of runs passed (")
+                .append(result.delta(comparison.difference())).append(result.scored() ? ", " : " points, ")
+                .append(level(comparison)).append(" interval ").append(interval(result)).append("), on ")
                 .append(result.cases().size()).append(" cases with ").append(runs).append(runs == 1 ? " run" : " runs")
                 .append(" each.\n");
         measures(md, result);
@@ -73,6 +78,8 @@ public final class MarkdownReport {
             md.append("\n> **Warning:** ").append(ExperimentResult.BROKEN_TEST)
                     .append(" First failure (").append(code(first.testCase().id())).append("): ")
                     .append(code(cap(ExperimentResult.firstReason(first.baselineFailures())))).append('\n');
+        } else if (result.everyRunScoredTheSame()) {
+            md.append("\n> **Warning:** ").append(result.sameScoreWarning()).append(".\n");
         } else if (result.runsAddedNothing()) {
             md.append("\n> **Note:** ").append(result.runsAddedNothingNote()).append('\n');
         }
@@ -81,16 +88,16 @@ public final class MarkdownReport {
         // this list would be noise. Every case is still in the collapsed table below.
         List<CaseResult> worse = comparison.verdict() == Verdict.WORSE ? result.casesThatGotWorse() : List.of();
         if (!worse.isEmpty()) {
-            md.append("\nCases that got worse, most first:\n\n").append(CASE_TABLE_HEADER);
-            worse.stream().limit(WORSE_CASES_LISTED).forEach(c -> row(md, c, runs));
+            md.append("\nCases that got worse, most first:\n\n").append(caseTableHeader(result));
+            worse.stream().limit(WORSE_CASES_LISTED).forEach(c -> row(md, result, c));
             if (worse.size() > WORSE_CASES_LISTED) {
                 md.append("\nAnd ").append(worse.size() - WORSE_CASES_LISTED).append(" more.\n");
             }
         }
 
         md.append("\n<details>\n<summary>All ").append(result.cases().size()).append(" cases</summary>\n\n")
-                .append(CASE_TABLE_HEADER);
-        result.cases().forEach(c -> row(md, c, runs));
+                .append(caseTableHeader(result));
+        result.cases().forEach(c -> row(md, result, c));
         md.append("\n</details>\n");
     }
 
@@ -126,16 +133,40 @@ public final class MarkdownReport {
         return text.replace("$", "\\$");
     }
 
-    private static void row(StringBuilder md, CaseResult c, int runs) {
-        md.append("| ").append(cell(c.testCase().id()))
-                .append(" | ").append(c.baselinePassed()).append('/').append(runs)
+    // Says what the numbers in the overview are, for the kinds of comparison it holds.
+    private static String legend(Collection<ExperimentResult> results) {
+        boolean passRates = results.stream().anyMatch(result -> !result.scored());
+        boolean scores = results.stream().anyMatch(ExperimentResult::scored);
+        if (passRates && scores) {
+            return "Pass rates are the share of runs that passed, and their changes are in percentage points. "
+                    + "Scores are averages per run, and their changes are in the score's own units. ";
+        }
+        return scores ? "Scores are averages per run, and changes are in the score's own units. "
+                : "Pass rates are the share of runs that passed, and changes are in percentage points. ";
+    }
+
+    private static String caseTableHeader(ExperimentResult result) {
+        return result.scored() ? SCORED_CASE_TABLE_HEADER : CASE_TABLE_HEADER;
+    }
+
+    // Scored runs have no pass counts and no failure reasons: just each side's average.
+    private static void row(StringBuilder md, ExperimentResult result, CaseResult c) {
+        md.append("| ").append(cell(c.testCase().id()));
+        if (result.scored()) {
+            md.append(" | ").append(result.value(c.baselineMean()))
+                    .append(" | ").append(result.value(c.candidateMean())).append(" |\n");
+            return;
+        }
+        int runs = result.runs();
+        md.append(" | ").append(c.baselinePassed()).append('/').append(runs)
                 .append(" | ").append(c.candidatePassed()).append('/').append(runs)
                 .append(" | ").append(c.candidateFailures().isEmpty() ? "" : cell(cap(c.candidateFailures().get(0))))
                 .append(" |\n");
     }
 
-    private static String interval(ConfidenceInterval interval) {
-        return ExperimentResult.points(interval.lower()) + " to " + ExperimentResult.points(interval.upper());
+    private static String interval(ExperimentResult result) {
+        ConfidenceInterval interval = result.comparison().interval();
+        return result.delta(interval.lower()) + " to " + result.delta(interval.upper());
     }
 
     private static String level(Comparison comparison) {

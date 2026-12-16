@@ -27,7 +27,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
  *
  * <p>The method takes the case and the version, in that order. A run passes if the method returns
  * and fails at the first failed check (any {@link AssertionError}); any other exception stops the
- * comparison. {@code @Cases} is already a {@code @Test}, so don't add one. {@code @BeforeEach}
+ * comparison. To score each run with a number instead, a 1-5 judge score say, add a third parameter,
+ * a {@link Score}, and record into it. Either way the method returns {@code void}: JUnit never
+ * runs a test method that returns a value. {@code @Cases} is already a {@code @Test}, so don't add one. {@code @BeforeEach}
  * and {@code @AfterEach} run once around all the runs, and every run shares one test instance.
  * Runs go one at a time unless {@link #concurrency()} says otherwise.
  *

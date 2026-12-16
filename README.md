@@ -164,6 +164,23 @@ cache      all 400 answers came from the cache
 - A failed call keeps nothing. An empty answer or a refusal is an answer, and it's kept.
 - The cache lasts one test run, in memory. Turn it off with `verdict4j.cache=off` in `src/test/resources/junit-platform.properties`. Without JUnit, `Experiment.withCache(ResponseCache.inMemory())` shares one between comparisons.
 
+### Scores instead of pass or fail (from 0.2.0, not yet released)
+
+Some qualities are a number, not a yes or no: a 1–5 rating of tone, say. Add a `Score` parameter and record one number per run; the comparison is then of average scores:
+
+```java
+@Cases("cases/support.jsonl")
+void tone(Case c, PromptUnderTest reply, Score score) {
+    score.record(rateTone(reply.run(c.input())));   // 1 to 5, higher is better
+}
+```
+
+- The method still returns `void`. JUnit never runs a test method that returns a value: 5.10 skips it without a word, 6 warns.
+- Record exactly one finite number per run. A run that records none or two stops the comparison, and so does a failed check: in a scored run it can't count as a score.
+- Higher is better. Record a measure where lower is better negated.
+- The summary shows each side's average score and the change in the score's own units, with the same verdict. If every run on both sides scored the same, a warning says the scorer probably isn't telling answers apart.
+- Without JUnit: `Experiment.of(cases).compareScores(current, changed, (c, reply) -> rateTone(reply.run(c.input())))`.
+
 ### Without JUnit
 
 ```java

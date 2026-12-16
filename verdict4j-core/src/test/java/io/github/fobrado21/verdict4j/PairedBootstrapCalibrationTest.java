@@ -67,6 +67,14 @@ class PairedBootstrapCalibrationTest {
         assertTrue(tally.rate(tally.better()) >= 0.015 && tally.rate(tally.worse()) >= 0.015, summary);
     }
 
+    // Judge scores: whole numbers from 1 to 5, piled near the top, so with ties and a ceiling.
+    // Through Experiment.compareScores, the public path, with no change.
+    @Test
+    void withNoChangeWholeScoresNearTheTopCallAWinnerAboutFivePercentOfTheTime() {
+        Tally tally = simulate(23, random -> Simulation.wholeScoresThroughExperiment(random, 200, 5), 0.0);
+        assertFalseAlarmRates(tally);
+    }
+
     @Test
     void withARealChangeTheIntervalCoversTheTruthAboutNinetyFivePercentOfTheTime() {
         Tally tally = simulate(3, random -> Simulation.scores(random, 200, 5, 0.15), 0.15);
