@@ -66,7 +66,13 @@ verdict4j: SupportReplyTest.repeatsTheOrderNumber
   candidate  94.0% of runs passed
   change     +34.5 points, 95% interval +27.0 to +41.5
   verdict    better
+  tokens in  40 -> 62 per answer, +57%, 95% interval +57% to +58%
+  tokens out 18 -> 18 per answer, +0.0%
+  cost       $0.00022 -> $0.00027 per answer, +20%
+  spent      $0.098 on 400 answers
 ```
+
+The new prompt is better, and its longer instructions cost a fifth more per answer. The cost lines appear once you give the model its price; these come from the sample's stand-in models and their made-up prices.
 
 If no case varied between runs, as happens with a model that answers the same way every time, a note says that 1 run per case would have given the same result for fewer calls.
 
@@ -122,7 +128,7 @@ Good to know:
 
 A version doesn't have to be a prompt. `@Baseline` and `@Candidate` can return a model, or your whole pipeline; the `@Cases` method takes whatever they return.
 
-### Cost and latency (from 0.2.0, not yet released)
+### Cost and latency (from 0.2.0)
 
 Give a model its price, from your provider's pricing page; verdict4j ships no price list, since prices change:
 
@@ -150,7 +156,7 @@ The new prompt was better, and it also cost a third more per answer. Good to kno
 - With the response cache, `spent` counts only new calls; a `cache` line says how many answers it gave.
 - These intervals run a little loose. On simulated data a bit more skewed than the real latency measured, with no real change, about 1 comparison in 13 still shows a change at 40 cases, and 1 in 18 at 200. When a few cases cost far more than the rest, it gets worse. There's no verdict on cost or latency, and nothing fails on them.
 
-### Several metrics, one set of calls (from 0.2.0, not yet released)
+### Several metrics, one set of calls (from 0.2.0)
 
 Each `@Cases` method is one metric. Within a test run, a second method over the same versions takes the first one's answers instead of asking the model again, so three metrics cost one set of calls:
 
@@ -164,7 +170,7 @@ cache      all 400 answers came from the cache
 - A failed call keeps nothing. An empty answer or a refusal is an answer, and it's kept.
 - By default the cache lasts one test run, in memory; the next section keeps it on disk. Turn it off with `verdict4j.cache=off` in `src/test/resources/junit-platform.properties`. Without JUnit, `Experiment.withCache(ResponseCache.inMemory())` shares one between comparisons.
 
-### Answers kept on disk (from 0.2.0, not yet released)
+### Answers kept on disk (from 0.2.0)
 
 Keep the answers between test runs, and a run pays only for what isn't kept yet: a changed candidate, more runs, or the calls a failure cut off. Give each model a name that says what answers, and turn the cache on in `src/test/resources/junit-platform.properties`:
 
@@ -197,7 +203,7 @@ latency    not measured: 80 of 160 runs replayed answers from an earlier session
 - A judge's calls aren't kept yet, so a rerun pays for its scores again.
 - Without JUnit: `Experiment.withCache(ResponseCache.onDisk(Path.of(".verdict4j/cache")))`.
 
-### Scores instead of pass or fail (from 0.2.0, not yet released)
+### Scores instead of pass or fail (from 0.2.0)
 
 Some qualities are a number, not a yes or no: a 1–5 rating of tone, say. Add a `Score` parameter and record one number per run; the comparison is then of average scores:
 
@@ -214,7 +220,7 @@ void tone(Case c, PromptUnderTest reply, Score score) {
 - The summary shows each side's average score and the change in the score's own units, with the same verdict. If every run on both sides scored the same, a warning says the scorer probably isn't telling answers apart.
 - Without JUnit: `Experiment.of(cases).compareScores(current, changed, (c, reply) -> rateTone(reply.run(c.input())))`.
 
-### A blind judge (from 0.2.0, not yet released)
+### A blind judge (from 0.2.0)
 
 For qualities an exact check can't see, a `Judge` asks a model to score each answer from 1 to 5 against your rubric:
 
@@ -251,7 +257,7 @@ verdict4j is on Maven Central. Import the BOM once, then add the modules you nee
     <dependency>
       <groupId>io.github.fobrado21</groupId>
       <artifactId>verdict4j-bom</artifactId>
-      <version>0.1.0</version>
+      <version>0.2.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -288,8 +294,8 @@ It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. verdict4j n
 ## Roadmap
 
 - **0.1.0, released:** case files, repeated runs (in parallel if you like), exact checks, the paired comparison and its verdict, the JUnit extension, a Markdown report, a fake model and an OpenAI provider.
-- **Next, judge and cost:** tokens, latency and cost per answer, each with an interval; a response cache, so the baseline isn't paid for twice; a blind AI judge for qualities like tone, with a check of how consistent the judge is.
-- **CI:** a Maven plugin that takes the baseline from a git branch, and a GitHub Action that posts the comparison on the pull request.
+- **0.2.0, released:** tokens, latency and cost per answer, each with an interval; a response cache, in memory for one test run or on disk between runs, so the baseline isn't paid for twice; scores instead of pass or fail; a blind AI judge for qualities like tone, with a check of how consistent the judge is.
+- **Next, CI:** a Maven plugin that takes the baseline from a git branch, and a GitHub Action that posts the comparison on the pull request.
 - **Smarter runs:** how many more cases would settle a "can't tell yet"; stopping early once the answer is clear; a budget cap.
 - **Reach:** more providers, Spring AI and LangChain4j adapters, a Gradle plugin.
 - **History:** quality, cost and latency over time, on a static dashboard.

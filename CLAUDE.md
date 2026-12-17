@@ -63,16 +63,22 @@ class SupportReplyTest {
 
 ### What a user gets (today)
 
+The sample's prompt change, on stand-in models with made-up prices (0.2.0):
+
 ```
-verdict4j: SupportReplyTest.answersWithTheOrderNumber
+verdict4j: SupportReplyTest.repeatsTheOrderNumber
   40 cases, 5 runs each
-  baseline   92.0% of runs passed
-  candidate  97.0% of runs passed
-  change     +5.0 points, 95% interval +2.0 to +8.0
+  baseline   59.5% of runs passed
+  candidate  94.0% of runs passed
+  change     +34.5 points, 95% interval +27.0 to +41.5
   verdict    better
+  tokens in  40 -> 62 per answer, +57%, 95% interval +57% to +58%
+  tokens out 18 -> 18 per answer, +0.0%
+  cost       $0.00022 -> $0.00027 per answer, +20%
+  spent      $0.098 on 400 answers
 ```
 
-Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost and latency per answer.
+Plus a Markdown report of the whole run, latency with a real model, a `cache` line when answers were replayed, and with a judge, how consistent it was.
 
 ## Decisions
 
@@ -328,6 +334,7 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 - **The sample project** (`samples/support-reply`) is built like an outside project, and CI builds it after `./mvnw install`.
   - It has no parent, imports `verdict4j-bom`, and uses its own JUnit (6.0.3), so it is also the first real check of the BOM and of the floor-compiled extension running on JUnit 6. It is not a reactor module: Maven 3 can't import a BOM from the same reactor.
   - It shows three comparisons on 40 cases: a prompt change and a JSON format fix (both "better"), and a model switch ("can't tell yet").
+  - From 0.2.0 its stand-ins carry made-up prices ($2 and $8 per million tokens in and out for today's model, a tenth for the smaller one), so every summary has cost lines: the prompt change is better and 20% dearer, the model switch can't tell on quality and is 90% cheaper. The verdicts are the same as on 0.1.0: the fake's answers didn't change, only their token counts were added.
   - **Its stand-in models are seeded, so its verdicts are fixed.**
     - The model switch (93% vs 91%) came out "worse" about 1 time in 8: 113 of 900 seed pairs, split across small seeds (9.7%), seeds from one million (15.3%) and random 64-bit seeds (12.7%). The rates are flat within noise, so small seeds have no weakness.
     - The first seeds tried (3 and 4, then 5/6 and 7/8) all came out "worse", which was luck.
@@ -400,14 +407,15 @@ Later phases add a Markdown report, judge scores (a 1–5 tone, say), and cost a
 | Phase | Scope |
 |---|---|
 | **1. Core** (done: 0.1.0) | The case dataset (JSONL); repeated runs; exact checks; the paired bootstrap comparison and the verdict; a console and Markdown report; the JUnit extension; the fake model; one real provider. |
-| **2. Judge + cost** (done on `main`, not yet released) | The blind AI judge with a measure of its reliability (score the same answer twice); tokens, cost and latency; a response cache, so the baseline is not paid for twice. |
+| **2. Judge + cost** (done: 0.2.0) | The blind AI judge with a measure of its reliability (score the same answer twice); tokens, cost and latency; a response cache, so the baseline is not paid for twice. |
 | 3. CI | A Maven plugin that takes the baseline from a git branch; a GitHub Action that posts the comparison on the pull request. |
 | 4. Smart runs | Estimate how many cases settle an unclear result; stop early when the result is confident; a budget cap. |
 | 5. Reach | More providers; adapters for Spring AI and LangChain4j; a Gradle plugin. |
 | 6. History | Quality, cost and latency over time, on a static HTML dashboard. |
 
-**Releases:** `main` is at `0.2.0-SNAPSHOT`. Steps in `RELEASING.md`.
-- **Before 0.2.0:** price the sample's stand-in models, so its model switch shows what switching saves. It can't happen sooner: the sample's POM names 0.1.0, which has no `Price`, and CI only builds it on the new version by overriding that. Then refresh both READMEs' output blocks from a sample run, and drop "not yet released" from the README's 0.2.0 sections.
+**Releases:** `main` is at `0.2.0`, set for its release; then the next snapshot (step 5 of `RELEASING.md`). Steps in `RELEASING.md`.
+- **0.2.0**, all of Phase 2: tokens, latency and cost; the response cache in memory and on disk; scores; the blind judge. Its release PR also priced the sample's stand-ins, which couldn't happen sooner: the sample's POM named 0.1.0, which has no `Price`.
+- **Next, not a blocker:** keep a judge's calls in the response cache.
 - **0.1.0**, the first and all of Phase 1, plus parallel calls. Published to Maven Central on 2026-12-15 (the owner's time; 03:2x UTC on the 16th), tag `v0.1.0` on `6ad3605`.
 - What the first real release showed:
   - Signing up to the Portal with GitHub granted `io.github.fobrado21` with no extra step.

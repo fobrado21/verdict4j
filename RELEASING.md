@@ -37,7 +37,7 @@ Releases go to Maven Central through the Central Portal, from the Release workfl
    ./mvnw org.codehaus.mojo:versions-maven-plugin:2.26.0:set-property -Dproperty=verdict4j.version -DnewVersion=0.1.0 -DgenerateBackupPoms=false -f samples/support-reply/pom.xml
    ```
 
-   The first sets all six POMs, the BOM included. The second points the sample at the release; CI still runs the sample on the version it just built. Then, in the same pull request, set the version in the README's Setup section (the first time, also drop its "isn't on Maven Central yet" line), run the sample, refresh the numbers in both READMEs, and merge.
+   The first sets all six POMs, the BOM included. The second points the sample at the release; CI still runs the sample on the version it just built. Then, in the same pull request, set the version in the README's Setup section (the first time, also drop its "isn't on Maven Central yet" line), drop "not yet released" from the README's sections on what this release adds, run the sample, refresh the numbers in both READMEs, and merge.
 2. Tag the merge commit and push the tag:
 
    ```sh
