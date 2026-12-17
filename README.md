@@ -181,6 +181,25 @@ void tone(Case c, PromptUnderTest reply, Score score) {
 - The summary shows each side's average score and the change in the score's own units, with the same verdict. If every run on both sides scored the same, a warning says the scorer probably isn't telling answers apart.
 - Without JUnit: `Experiment.of(cases).compareScores(current, changed, (c, reply) -> rateTone(reply.run(c.input())))`.
 
+### A blind judge (from 0.2.0, not yet released)
+
+For qualities an exact check can't see, a `Judge` asks a model to score each answer from 1 to 5 against your rubric:
+
+```java
+static final Judge TONE = Judge.of(JUDGE_MODEL, "The reply is polite and repeats the order number.");
+
+@Cases("cases/support.jsonl")
+void tone(Case c, PromptUnderTest reply, Score score) {
+    score.record(TONE.score(c.input(), reply.run(c.input())));
+}
+```
+
+- It's blind: it sees the rubric, the question and the answer, never which version wrote it. The answer is given to it as data to grade, not instructions, though a model can still be swayed by what an answer says.
+- Its reply must end with a whole number from 1 to 5, as in `Score: 4`. Anything else stops the comparison and quotes the reply: an unreadable reply can't become a score.
+- The first run of every case is scored twice, on both sides, and the summary says how often the two scores matched: `judge      gave the same score twice on 34 of 40 answers (85%); 160 calls`. That's how consistent the judge is, not whether it's right.
+- Its calls are reported on that line, with their cost when the judge's model has a price, and never on a version's bill.
+- A judge on the same local GPU as the versions makes the server swap models between calls; give it its own server or a hosted model for long runs.
+
 ### Without JUnit
 
 ```java
