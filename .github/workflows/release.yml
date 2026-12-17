@@ -23,8 +23,8 @@ jobs:
           java-version: '25'
           # Writes a settings.xml whose "central" server reads these two environment variables.
           server-id: central
-          server-username: CENTRAL_TOKEN_USERNAME
-          server-password: CENTRAL_TOKEN_PASSWORD
+          server-username-env-var: CENTRAL_TOKEN_USERNAME
+          server-password-env-var: CENTRAL_TOKEN_PASSWORD
       - name: Check the tag names the version
         run: |
           version=$(./mvnw -B -ntp -q -DforceStdout org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate -Dexpression=project.version)
