@@ -116,6 +116,40 @@ final class Simulation {
         return new Dataset(baseline, candidate);
     }
 
+    /**
+     * A judged comparison with no change. Each case's answers have a quality around the case's own
+     * (some questions are harder), which varies by run; a fake judge reads it, adds noise of its own,
+     * and replies like a model ("...\nScore: 4"), so Judge's prompt, parser and second scoring all
+     * run. Each side has its own answer noise.
+     */
+    static Dataset judgedThroughExperiment(Random random, int cases, int runs) {
+        double[] quality = new double[cases];
+        List<Case> caseList = new ArrayList<>();
+        for (int i = 0; i < cases; i++) {
+            quality[i] = 4.2 + 0.6 * random.nextGaussian();
+            caseList.add(Case.of(String.valueOf(i), String.valueOf(i), Map.of()));
+        }
+        Random baselineNoise = new Random(random.nextLong());
+        Random candidateNoise = new Random(random.nextLong());
+        Random judgeNoise = new Random(random.nextLong());
+        Model judgeModel = request -> {
+            String answer = request.userMessage().substring(request.userMessage().lastIndexOf('\n') + 1);
+            double seen = Double.parseDouble(answer.substring("quality ".length())) + 0.4 * judgeNoise.nextGaussian();
+            return ModelResponse.of("The answer is mostly right.\nScore: " + Math.max(1, Math.min(5, Math.round(seen))));
+        };
+        Judge judge = Judge.of(judgeModel, "The answer is right and complete.");
+        PromptUnderTest baseline = PromptUnderTest.of("", request -> ModelResponse.of("quality "
+                + (quality[Integer.parseInt(request.userMessage())] + 0.5 * baselineNoise.nextGaussian())));
+        PromptUnderTest candidate = PromptUnderTest.of("", request -> ModelResponse.of("quality "
+                + (quality[Integer.parseInt(request.userMessage())] + 0.5 * candidateNoise.nextGaussian())));
+        ExperimentResult result = Experiment.of(caseList).withRuns(runs)
+                .withBootstrap(new PairedBootstrap().withResamples(1_000))
+                .compareScores(baseline, candidate, (c, version) -> judge.score(c.input(), version.run(c.input())));
+        double[] baselineMeans = result.cases().stream().mapToDouble(CaseResult::baselineMean).toArray();
+        double[] candidateMeans = result.cases().stream().mapToDouble(CaseResult::candidateMean).toArray();
+        return new Dataset(baselineMeans, candidateMeans);
+    }
+
     private static double shareOfRunsPassed(Random random, int runs, double rate) {
         int passed = 0;
         for (int run = 0; run < runs; run++) {
