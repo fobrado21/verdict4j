@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -182,8 +183,79 @@ class GitBaselineTest {
 
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> GitBaseline.of("origin/main", repo));
 
-        assertEquals("origin/main isn't in this clone. Check the name, or fetch it first: git fetch origin <branch>",
-                e.getMessage());
+        assertEquals("origin/main isn't in this clone. Check the name, or fetch it first, such as "
+                + "git fetch --depth 1 origin main:refs/remotes/origin/main", e.getMessage());
+    }
+
+    // A branch behind the ref must not be charged with what changed on the ref since it left: that
+    // would compare someone else's edit, reversed, and pay for it.
+    @Test
+    void aBranchBehindTheRefIsComparedWhereItLeftIt() throws Exception {
+        write(init(), "prompts/x.txt", "x1\n");
+        write(repo, "prompts/y.txt", "y1\n");
+        commit("fork");
+        String fork = gitOutput(repo, "rev-parse", "HEAD");
+        git(repo, "checkout", "-q", "-b", "feature");
+        write(repo, "prompts/y.txt", "y2\n");
+        commit("the branch edits y");
+        git(repo, "checkout", "-q", "main");
+        write(repo, "prompts/x.txt", "x2\n");
+        commit("main edits x since");
+        String tip = gitOutput(repo, "rev-parse", "HEAD");
+        git(repo, "checkout", "-q", "feature");
+
+        GitBaseline baseline = GitBaseline.of("main", repo);
+        GitBaseline.Versions<PromptUnderTest> x = onClasspath(repo.resolve("src/test/resources"),
+                () -> baseline.versions(() -> PromptUnderTest.fromResource("prompts/x.txt", MODEL)));
+        GitBaseline.Versions<PromptUnderTest> y = onClasspath(repo.resolve("src/test/resources"),
+                () -> baseline.versions(() -> PromptUnderTest.fromResource("prompts/y.txt", MODEL)));
+
+        assertEquals(fork, baseline.commit());
+        assertEquals("main at " + fork.substring(0, 7) + " (the merge base; the tip is " + tip.substring(0, 7) + ")",
+                baseline.toString());
+        assertEquals(List.of(), x.changed(), "x changed on main, not on this branch");
+        assertEquals(List.of("prompts/y.txt"), y.changed());
+        assertEquals("y1\n", y.baseline().systemPrompt());
+    }
+
+    // A depth-1 clone can't find the merge base. The tip is then the baseline, which is right for
+    // the merge commit CI checks out for a pull request, and the name says so.
+    @Test
+    void aCloneTooShallowForAMergeBaseUsesTheTipAndSaysSo(@TempDir Path clones) throws Exception {
+        write(init(), PROMPT, "v1\n");
+        commit("v1");
+        git(repo, "checkout", "-q", "-b", "feature");
+        write(repo, PROMPT, "v2\n");
+        commit("v2");
+        String tip = gitOutput(repo, "rev-parse", "main");
+        git(clones, "clone", "-q", "--depth", "1", "--branch", "feature", repo.toUri().toString(), "shallow");
+        Path shallow = clones.resolve("shallow");
+        git(shallow, "fetch", "-q", "--depth", "1", "origin", "main:refs/remotes/origin/main");
+
+        GitBaseline baseline = GitBaseline.of("origin/main", shallow);
+
+        assertEquals(tip, baseline.commit());
+        assertEquals("origin/main at " + tip.substring(0, 7) + " (its tip: this clone has no merge base for it)",
+                baseline.toString());
+    }
+
+    // A prompt read once and kept would be the same text in both versions: an A/A run reported as
+    // a comparison with the ref.
+    @Test
+    void aPromptKeptAfterItsFirstReadIsRefused() throws Exception {
+        write(init(), PROMPT, "v1\n");
+        commit("v1");
+        write(repo, PROMPT, "v2\n");
+        GitBaseline baseline = GitBaseline.of("HEAD", repo);
+        AtomicReference<PromptUnderTest> kept = new AtomicReference<>();
+
+        IllegalStateException e = onClasspath(repo.resolve("src/test/resources"), () -> assertThrows(IllegalStateException.class,
+                () -> baseline.versions(() -> kept.updateAndGet(
+                        prompt -> prompt != null ? prompt : PromptUnderTest.fromResource(PROMPT, MODEL)))));
+
+        assertEquals(PROMPT + " was read for only one of the two versions, so both would have the same text. A prompt "
+                + "read once and kept, in a static field say, isn't read again for the baseline: read it inside the "
+                + "version method", e.getMessage());
     }
 
     // What CI checkouts are by default: one commit, and no base branch.
@@ -281,6 +353,20 @@ class GitBaselineTest {
         } finally {
             thread.setContextClassLoader(previous);
         }
+    }
+
+    private static String gitOutput(Path dir, String... args) throws IOException {
+        List<String> command = new ArrayList<>(List.of("git"));
+        command.addAll(List.of(args));
+        Process process = new ProcessBuilder(command).directory(dir.toFile()).start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+        try {
+            assertEquals(0, process.waitFor(), String.join(" ", args));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException(e);
+        }
+        return output;
     }
 
     private static void git(Path dir, String... args) throws IOException {

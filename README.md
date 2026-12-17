@@ -259,8 +259,12 @@ class SupportReplyTest {
 ```
 
 ```
+# src/test/resources/junit-platform.properties: locally, your edit against the last commit
+verdict4j.baseline.ref=HEAD
+```
+
+```
 ./mvnw test -Dverdict4j.baseline.ref=origin/main      # in CI, the pull request's base branch
-./mvnw test -Dverdict4j.baseline.ref=HEAD             # locally: your edit against the last commit
 ```
 
 ```
@@ -272,9 +276,12 @@ verdict4j: SupportReplyTest.repeatsTheOrderNumber, baseline from origin/main at 
 
 - If no file the candidate reads changed since the branch, the test is skipped and makes no call, so a pull request that doesn't touch a prompt costs nothing and can't raise a false alarm.
 - A prompt file that's new since the branch has nothing to compare with, so its test is skipped too.
-- A CI checkout has only one commit by default. Fetch the base branch first, `git fetch --depth 1 origin main`, or the test fails before any call and says so.
+- The files come from where your branch left the base branch, so changes made on the base branch since then aren't counted as yours. In a pull request's merge commit, which is what CI checks out, that's the base branch's latest commit.
+- A CI checkout has only one commit by default. Fetch the base branch first, as `git fetch --depth 1 origin main:refs/remotes/origin/main` (plain `git fetch origin main` doesn't make `origin/main` in such a clone), or the test fails before any call and says so.
+- Without `verdict4j.baseline.ref`, a test with no `@Baseline` is a configuration error that names both fixes.
+- Read the prompt inside the `@Candidate` method. One read beforehand and kept in a field would be the same text in both versions, so that's refused rather than run.
+- Only files read through `PromptUnderTest.fromResource` come from the branch. A change in code, such as a new model in Java, or a prompt your own pipeline loads (a Spring AI or LangChain4j template, say), needs `@Baseline` and `@Candidate`, as before.
 - Files are found in `src/test/resources`, then `src/main/resources`, relative to the current directory. Set `verdict4j.resource.dirs` if yours are elsewhere, and `verdict4j.baseline.dir` if tests don't run from the module's directory.
-- Only files read while the candidate is built come from the branch. A change in code, such as a new model in Java, needs `@Baseline` and `@Candidate`, as before.
 - Without JUnit: `GitBaseline.of("origin/main").versions(() -> current())` gives both versions, and which files changed.
 
 ### Without JUnit

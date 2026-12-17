@@ -630,8 +630,8 @@ class VerdictExtensionTest {
 
         events.assertStatistics(stats -> stats.started(1).failed(1));
         assertInstanceOf(ExtensionConfigurationException.class, failure(events));
-        assertEquals("origin/main isn't in this clone. Check the name, or fetch it first: git fetch origin <branch>",
-                failure(events).getMessage());
+        assertEquals("origin/main isn't in this clone. Check the name, or fetch it first, such as "
+                + "git fetch --depth 1 origin main:refs/remotes/origin/main", failure(events).getMessage());
         assertEquals(0, FromGit.CALLS.get());
     }
 
@@ -643,10 +643,39 @@ class VerdictExtensionTest {
         Events events = withRef("HEAD", repo, InlineCandidate.class);
 
         events.assertStatistics(stats -> stats.started(1).failed(1));
-        assertEquals("@Candidate method current() read no file through PromptUnderTest.fromResource, so at HEAD it's "
-                + "the same version and there's nothing to compare. Read its prompt from a resource, or add a @Baseline",
-                failure(events).getMessage());
+        assertEquals(NO_FILE_READ, failure(events).getMessage());
     }
+
+    // Read when the class was set up, before the candidate method ran: nothing to take from the ref.
+    @Test
+    void aPromptReadIntoAFieldIsAMistake(@TempDir Path repo) throws IOException {
+        repoWithPrompt(repo, "Answer.\n", FROM_GIT_PROMPT);
+
+        Events events = withRef("HEAD", repo, PromptInAField.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertEquals(NO_FILE_READ, failure(events).getMessage());
+    }
+
+    // Loaded on first use, inside the candidate method: read for the candidate only, so both
+    // versions would be the same prompt. Refused rather than paid for as a comparison.
+    @Test
+    void aPromptLoadedOnFirstUseIsRefused(@TempDir Path repo) throws IOException {
+        repoWithPrompt(repo, "Answer.\n", FROM_GIT_PROMPT);
+        FromGit.CALLS.set(0);
+
+        Events events = withRef("HEAD", repo, PromptLoadedOnFirstUse.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertInstanceOf(ExtensionConfigurationException.class, failure(events));
+        assertTrue(failure(events).getMessage().startsWith("prompts/from-git.txt was read for only one of the two versions"),
+                failure(events).getMessage());
+        assertEquals(0, FromGit.CALLS.get());
+    }
+
+    private static final String NO_FILE_READ = "@Candidate method current() read no file through "
+            + "PromptUnderTest.fromResource while it ran, so at HEAD it's the same version and there's nothing to compare. "
+            + "Read its prompt inside the method, not into a field beforehand, or add a @Baseline";
 
     // An explicit @Baseline says what to compare, so the ref isn't used, or even looked up.
     @Test
@@ -760,6 +789,37 @@ class VerdictExtensionTest {
         @Candidate
         static PromptUnderTest current() {
             return PromptUnderTest.fromResource("prompts/from-git.txt", MODEL);
+        }
+
+        @Cases("cases/orders.jsonl")
+        void repeatsTheOrderNumber(Case c, PromptUnderTest reply) {
+            check(reply.run(c.input())).contains(c.expected("orderNumber"));
+        }
+    }
+
+    static class PromptInAField {
+        static final PromptUnderTest CURRENT = PromptUnderTest.fromResource("prompts/from-git.txt", FromGit.MODEL);
+
+        @Candidate
+        static PromptUnderTest current() {
+            return CURRENT;
+        }
+
+        @Cases("cases/orders.jsonl")
+        void repeatsTheOrderNumber(Case c, PromptUnderTest reply) {
+            check(reply.run(c.input())).contains(c.expected("orderNumber"));
+        }
+    }
+
+    static class PromptLoadedOnFirstUse {
+        // Initialized the first time current() touches it, which is while the candidate is built.
+        static final class Holder {
+            static final PromptUnderTest PROMPT = PromptUnderTest.fromResource("prompts/from-git.txt", FromGit.MODEL);
+        }
+
+        @Candidate
+        static PromptUnderTest current() {
+            return Holder.PROMPT;
         }
 
         @Cases("cases/orders.jsonl")

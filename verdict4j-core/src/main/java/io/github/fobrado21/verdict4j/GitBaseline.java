@@ -24,11 +24,16 @@ import java.util.stream.Collectors;
  * }
  * }</pre>
  *
+ * <p>The files come from where the working tree's branch and the ref meet, their merge base, so a
+ * branch that's behind the ref isn't charged with changes made on the ref since. When the branch
+ * contains the ref, as the merge commit CI checks out for a pull request does, that's the ref's tip.
+ * A clone too shallow to find the merge base uses the tip, and {@link #toString} says so.
+ *
  * <p>Only files read through {@link PromptUnderTest#fromResource} while the version is built come
- * from the ref; the code, and anything read another way, is the working tree's. A resource is
- * traced back to its file in the resource directories, {@code src/test/resources} then
- * {@code src/main/resources} by default, and read at the ref as git would check it out, line
- * endings included.
+ * from the ref: a prompt read earlier and kept in a field isn't, and the code, and anything read
+ * another way, is the working tree's. A resource is traced back to its file in the resource
+ * directories, {@code src/test/resources} then {@code src/main/resources} by default, and read at
+ * the ref as git would check it out, line endings included.
  */
 public final class GitBaseline {
 
@@ -36,12 +41,14 @@ public final class GitBaseline {
             List.of(Path.of("src", "test", "resources"), Path.of("src", "main", "resources"));
 
     private final String ref;
+    private final String tip;
     private final String commit;
     private final Path directory;
     private final List<Path> resourceDirs;
 
-    private GitBaseline(String ref, String commit, Path directory, List<Path> resourceDirs) {
+    private GitBaseline(String ref, String tip, String commit, Path directory, List<Path> resourceDirs) {
         this.ref = ref;
+        this.tip = tip;
         this.commit = commit;
         this.directory = directory;
         this.resourceDirs = resourceDirs;
@@ -68,23 +75,33 @@ public final class GitBaseline {
             throw new IllegalArgumentException("not a git ref: \"" + ref + "\"");
         }
         Path dir = Objects.requireNonNull(directory, "directory").toAbsolutePath().normalize();
-        Git.Result commit = Git.run(dir, "rev-parse", "--verify", "--quiet", ref + "^{commit}");
-        if (!commit.ok()) {
+        Git.Result tip = Git.run(dir, "rev-parse", "--verify", "--quiet", ref + "^{commit}");
+        if (!tip.ok()) {
             throw new IllegalArgumentException(missing(ref, dir));
         }
-        return new GitBaseline(ref, commit.text(), dir, DEFAULT_RESOURCE_DIRS);
+        // Without enough history, as in a depth-1 clone, there's no merge base: the tip it is.
+        Git.Result mergeBase = Git.run(dir, "merge-base", "HEAD", tip.text());
+        String commit = mergeBase.ok() ? mergeBase.text() : null;
+        return new GitBaseline(ref, tip.text(), commit, dir, DEFAULT_RESOURCE_DIRS);
     }
 
     // Model calls cost money, so this fails before any is made, with the fix in the message.
     private static String missing(String ref, Path dir) {
-        if (!Git.run(dir, "rev-parse", "--is-inside-work-tree").ok()) {
-            return dir + " isn't in a git working tree, so there's no " + ref + " to compare with";
+        Git.Result inside = Git.run(dir, "rev-parse", "--is-inside-work-tree");
+        if (!inside.ok()) {
+            // Any other refusal, such as git's "dubious ownership" in a container, is git's to explain.
+            return inside.err().contains("not a git repository")
+                    ? dir + " isn't in a git working tree, so there's no " + ref + " to compare with"
+                    : "git couldn't read the working tree at " + dir + ": " + inside.err();
         }
+        // The explicit refspec matters: in a single-branch clone, as a shallow one is, plain
+        // "git fetch origin main" sets only FETCH_HEAD, and origin/main still isn't there.
+        String fetch = "git fetch --depth 1 origin main:refs/remotes/origin/main";
         if ("true".equals(Git.run(dir, "rev-parse", "--is-shallow-repository").text())) {
             return ref + " isn't in this clone, which is shallow, as CI checkouts are by default. With "
-                    + "actions/checkout set fetch-depth: 0, or fetch the branch first: git fetch origin <branch>";
+                    + "actions/checkout set fetch-depth: 0, or fetch the branch first, such as " + fetch;
         }
-        return ref + " isn't in this clone. Check the name, or fetch it first: git fetch origin <branch>";
+        return ref + " isn't in this clone. Check the name, or fetch it first, such as " + fetch;
     }
 
     /** This ref with its resources in {@code dirs}, relative to the working tree's directory, searched in order. */
@@ -93,7 +110,7 @@ public final class GitBaseline {
         if (copy.isEmpty()) {
             throw new IllegalArgumentException("name at least one resource directory");
         }
-        return new GitBaseline(ref, commit, directory, copy);
+        return new GitBaseline(ref, tip, commit, directory, copy);
     }
 
     /** The ref as given, such as {@code origin/main}. */
@@ -101,14 +118,21 @@ public final class GitBaseline {
         return ref;
     }
 
-    /** The commit the ref named when this was created. */
+    /**
+     * The commit the baseline's files come from: the merge base of the working tree's branch and
+     * the ref, or the ref's tip when this clone's history is too short to find one.
+     */
     public String commit() {
-        return commit;
+        return commit != null ? commit : tip;
     }
 
     /**
      * Builds {@code version} from the working tree, then again with the files it reads taken from
-     * the ref. Call it on the thread that reads them.
+     * the ref. Call it on the thread that reads them, and read them inside {@code version}.
+     *
+     * @throws IllegalStateException if a file was read for only one of the two versions, as a
+     *     prompt kept in a static field is: both would have its text, and the comparison would be
+     *     of one version with itself
      */
     public <V> Versions<V> versions(Supplier<? extends V> version) {
         Objects.requireNonNull(version, "version");
@@ -117,14 +141,21 @@ public final class GitBaseline {
         VersionFiles then = new VersionFiles(this, true);
         V baseline = then.build(version);
 
+        if (!now.texts.keySet().equals(then.texts.keySet())) {
+            Set<String> once = new LinkedHashSet<>(now.texts.keySet());
+            once.addAll(then.texts.keySet());
+            once.removeIf(resource -> now.texts.containsKey(resource) && then.texts.containsKey(resource));
+            throw new IllegalStateException(String.join(", ", once) + (once.size() == 1 ? " was" : " were")
+                    + " read for only one of the two versions, so both would have the same text. A prompt read once "
+                    + "and kept, in a static field say, isn't read again for the baseline: read it inside the version method");
+        }
         Set<String> read = new LinkedHashSet<>(now.texts.keySet());
-        read.addAll(then.texts.keySet());
         List<String> changed = new ArrayList<>();
         List<String> added = new ArrayList<>();
         for (String resource : read) {
-            if (then.texts.containsKey(resource) && then.texts.get(resource) == null) {
+            if (then.texts.get(resource) == null) {
                 added.add(resource);
-            } else if (!now.texts.containsKey(resource) || !then.texts.containsKey(resource) || changedSince(resource)) {
+            } else if (changedSince(resource)) {
                 changed.add(resource);
             }
         }
@@ -154,7 +185,7 @@ public final class GitBaseline {
     // checked out is no change, where comparing the texts would call it one and pay for a run.
     private boolean changedSince(String resource) {
         String file = sourceOf(resource).toString().replace('\\', '/');
-        Git.Result diff = Git.run(directory, "diff", "--quiet", "--no-ext-diff", "--no-textconv", commit, "--", "./" + file);
+        Git.Result diff = Git.run(directory, "diff", "--quiet", "--no-ext-diff", "--no-textconv", commit(), "--", "./" + file);
         if (diff.exit() > 1) {
             throw new IllegalStateException("git couldn't compare " + file + " with " + ref + ": " + diff.err());
         }
@@ -164,7 +195,7 @@ public final class GitBaseline {
     /** The resource's text at the ref as git would check it out, or null if its file isn't there. */
     String textAt(String resource) {
         String file = sourceOf(resource).toString().replace('\\', '/');
-        String spec = commit + ":./" + file;
+        String spec = commit() + ":./" + file;
         if (!Git.run(directory, "cat-file", "-e", spec).ok()) {
             return null;
         }
@@ -177,9 +208,17 @@ public final class GitBaseline {
         return PromptUnderTest.decode(text.out(), file + " at " + ref);
     }
 
+    /** "origin/main at 6f763d6", saying when that's the merge base rather than the tip, or the tip for lack of one. */
     @Override
     public String toString() {
-        return ref + " at " + commit.substring(0, Math.min(7, commit.length()));
+        if (commit == null) {
+            return ref + " at " + shortName(tip) + " (its tip: this clone has no merge base for it)";
+        }
+        return ref + " at " + shortName(commit) + (commit.equals(tip) ? "" : " (the merge base; the tip is " + shortName(tip) + ")");
+    }
+
+    private static String shortName(String commit) {
+        return commit.substring(0, Math.min(7, commit.length()));
     }
 
     /**
