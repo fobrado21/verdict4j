@@ -4,6 +4,7 @@ import io.github.fobrado21.verdict4j.Case;
 import io.github.fobrado21.verdict4j.CaseFile;
 import io.github.fobrado21.verdict4j.Experiment;
 import io.github.fobrado21.verdict4j.ExperimentResult;
+import io.github.fobrado21.verdict4j.GitBaseline;
 import io.github.fobrado21.verdict4j.ResponseCache;
 import io.github.fobrado21.verdict4j.RunFailedException;
 import io.github.fobrado21.verdict4j.Verdict;
@@ -16,7 +17,6 @@ import java.lang.reflect.Modifier;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.extension.ExtensionConfigurationException;
@@ -50,6 +50,18 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
      * in files for later runs, "off" doesn't keep them.
      */
     static final String CACHE = "verdict4j.cache";
+
+    /**
+     * JUnit configuration parameter: a git ref, such as origin/main. A test class with a
+     * {@code @Candidate} and no {@code @Baseline} is then compared with its files at that ref.
+     */
+    static final String BASELINE_REF = "verdict4j.baseline.ref";
+
+    /** JUnit configuration parameter: the git working tree's directory, if not the current one. */
+    static final String BASELINE_DIR = "verdict4j.baseline.dir";
+
+    /** JUnit configuration parameter: resource directories, comma-separated, relative to that directory. */
+    static final String RESOURCE_DIRS = "verdict4j.resource.dirs";
 
     /** JUnit configuration parameter: the directory of a "disk" cache. */
     static final String CACHE_DIR = "verdict4j.cache.dir";
@@ -89,8 +101,24 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         if (problem != null) {
             throw new ExtensionConfigurationException(problem);
         }
-        Object baseline = version(testClass, instance, Baseline.class, method);
-        Object candidate = version(testClass, instance, Candidate.class, method);
+        Method baselineMethod = versionMethod(testClass, Baseline.class);
+        Method candidateMethod = versionMethod(testClass, Candidate.class);
+        if (candidateMethod == null) {
+            throw new ExtensionConfigurationException(
+                    testClass.getSimpleName() + " needs a method annotated @Candidate that returns the candidate version");
+        }
+        Object baseline;
+        Object candidate;
+        String from = null;
+        if (baselineMethod != null) {
+            baseline = invokeVersion(baselineMethod, instance, method);
+            candidate = invokeVersion(candidateMethod, instance, method);
+        } else {
+            GitBaseline.Versions<Object> versions = fromGit(context, testClass, instance, candidateMethod, method);
+            baseline = versions.baseline();
+            candidate = versions.candidate();
+            from = versions.from().toString();
+        }
         List<Case> cases = cases(testClass, settings.get().value());
 
         Experiment experiment;
@@ -126,7 +154,8 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
 
         String summary = result.summary();
         context.publishReportEntry(REPORT_KEY, summary);
-        System.out.println("verdict4j: " + testClass.getSimpleName() + "." + method.getName() + "\n"
+        System.out.println("verdict4j: " + testClass.getSimpleName() + "." + method.getName()
+                + (from == null ? "" : ", baseline from " + from) + "\n"
                 + summary.lines().map(line -> "  " + line).collect(Collectors.joining("\n")));
         report(context, testClass, method, result);
 
@@ -215,13 +244,70 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         return null;
     }
 
-    private static Object version(Class<?> testClass, Object instance, Class<? extends Annotation> marker,
-            Method casesMethod) {
+    // The @Candidate built twice, from the working tree and with its files at the ref. A comparison
+    // whose files didn't change is skipped: it would cost the calls of an A/A run, and with no real
+    // change still call a winner about 1 time in 20.
+    private static GitBaseline.Versions<Object> fromGit(ExtensionContext context, Class<?> testClass, Object instance,
+            Method candidateMethod, Method casesMethod) {
+        String ref = context.getConfigurationParameter(BASELINE_REF).map(String::trim).orElse("");
+        if (ref.isEmpty()) {
+            throw new ExtensionConfigurationException(testClass.getSimpleName() + " needs a method annotated @Baseline "
+                    + "that returns the baseline version, or " + BASELINE_REF + " set to a git ref, such as origin/main, "
+                    + "to compare the @Candidate with its files at that ref");
+        }
+        GitBaseline git = gitBaseline(context, ref);
+        GitBaseline.Versions<Object> versions;
+        try {
+            versions = git.versions(() -> invokeVersion(candidateMethod, instance, casesMethod));
+        } catch (IllegalArgumentException e) {
+            throw new ExtensionConfigurationException(e.getMessage(), e);
+        }
+        String name = testClass.getSimpleName() + "." + casesMethod.getName();
+        if (versions.read().isEmpty()) {
+            throw new ExtensionConfigurationException("@Candidate method " + candidateMethod.getName() + "() read no file "
+                    + "through PromptUnderTest.fromResource, so at " + ref + " it's the same version and there's nothing to "
+                    + "compare. Read its prompt from a resource, or add a @Baseline");
+        }
+        if (!versions.added().isEmpty()) {
+            skip(name, String.join(", ", versions.added()) + (versions.added().size() == 1 ? " is" : " are")
+                    + " new since " + git + ", so there's nothing to compare with");
+        }
+        if (versions.changed().isEmpty()) {
+            skip(name, "unchanged since " + git + " (" + String.join(", ", versions.read()) + "), so there's nothing to compare");
+        }
+        return versions;
+    }
+
+    private static void skip(String name, String reason) {
+        System.out.println("verdict4j: " + name + " skipped: " + reason);
+        throw new TestAbortedException(reason);
+    }
+
+    // Resolved once per test run, so every class compares with the same commit and a missing ref
+    // fails before any model call.
+    private static GitBaseline gitBaseline(ExtensionContext context, String ref) {
+        Path directory = Path.of(context.getConfigurationParameter(BASELINE_DIR).map(String::trim).orElse(""));
+        Optional<List<Path>> dirs = context.getConfigurationParameter(RESOURCE_DIRS)
+                .map(value -> Arrays.stream(value.split(",")).map(String::trim).filter(dir -> !dir.isEmpty())
+                        .map(Path::of).toList());
+        try {
+            return context.getRoot().getStore(NAMESPACE).getOrComputeIfAbsent(
+                    GitBaseline.class.getName() + " " + ref + " " + directory.toAbsolutePath() + " " + dirs,
+                    key -> {
+                        GitBaseline git = GitBaseline.of(ref, directory);
+                        return dirs.isPresent() ? git.withResourceDirs(dirs.get()) : git;
+                    }, GitBaseline.class);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            throw new ExtensionConfigurationException(e.getMessage(), e);
+        }
+    }
+
+    /** The one method with {@code marker}, checked, or null if there's none. */
+    private static Method versionMethod(Class<?> testClass, Class<? extends Annotation> marker) {
         String name = "@" + marker.getSimpleName();
         List<Method> methods = AnnotationSupport.findAnnotatedMethods(testClass, marker, HierarchyTraversalMode.TOP_DOWN);
         if (methods.isEmpty()) {
-            throw new ExtensionConfigurationException(testClass.getSimpleName() + " needs a method annotated "
-                    + name + " that returns the " + marker.getSimpleName().toLowerCase(Locale.ROOT) + " version");
+            return null;
         }
         if (methods.size() > 1) {
             throw new ExtensionConfigurationException(testClass.getSimpleName() + " has more than one " + name
@@ -232,6 +318,11 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
             throw new ExtensionConfigurationException(
                     name + " method " + method.getName() + "() must take no parameters and return the version");
         }
+        return method;
+    }
+
+    private static Object invokeVersion(Method method, Object instance, Method casesMethod) {
+        String name = "@" + (method.isAnnotationPresent(Baseline.class) ? "Baseline" : "Candidate");
         Object target = Modifier.isStatic(method.getModifiers()) ? null : instance;
         Object version = ReflectionSupport.invokeMethod(method, target);
         if (version == null) {
