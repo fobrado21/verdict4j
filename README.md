@@ -239,6 +239,44 @@ void tone(Case c, PromptUnderTest reply, Score score) {
 - Its calls are reported on that line, with their cost when the judge's model has a price, and never on a version's bill.
 - A judge on the same local GPU as the versions makes the server swap models between calls; give it its own server or a hosted model for long runs.
 
+### Compared with a git branch (from 0.3.0, not yet released)
+
+Leave out `@Baseline`, and a test compares its `@Candidate` with itself as it was on a git branch: the prompt files it reads through `PromptUnderTest.fromResource` are taken from that branch, and everything else stays as it is. The same check scores the old prompt and the new one, in one paired run.
+
+```java
+class SupportReplyTest {
+
+    @Candidate
+    static PromptUnderTest current() {
+        return PromptUnderTest.fromResource("prompts/support.txt", MODEL);
+    }
+
+    @Cases("cases/support.jsonl")
+    void repeatsTheOrderNumber(Case c, PromptUnderTest reply) {
+        check(reply.run(c.input())).contains(c.expected("orderNumber"));
+    }
+}
+```
+
+```
+./mvnw test -Dverdict4j.baseline.ref=origin/main      # in CI, the pull request's base branch
+./mvnw test -Dverdict4j.baseline.ref=HEAD             # locally: your edit against the last commit
+```
+
+```
+verdict4j: SupportReplyTest.repeatsTheOrderNumber, baseline from origin/main at 6f763d6
+  40 cases, 5 runs each
+  baseline   59.5% of runs passed
+  candidate  94.0% of runs passed
+```
+
+- If no file the candidate reads changed since the branch, the test is skipped and makes no call, so a pull request that doesn't touch a prompt costs nothing and can't raise a false alarm.
+- A prompt file that's new since the branch has nothing to compare with, so its test is skipped too.
+- A CI checkout has only one commit by default. Fetch the base branch first, `git fetch --depth 1 origin main`, or the test fails before any call and says so.
+- Files are found in `src/test/resources`, then `src/main/resources`, relative to the current directory. Set `verdict4j.resource.dirs` if yours are elsewhere, and `verdict4j.baseline.dir` if tests don't run from the module's directory.
+- Only files read while the candidate is built come from the branch. A change in code, such as a new model in Java, needs `@Baseline` and `@Candidate`, as before.
+- Without JUnit: `GitBaseline.of("origin/main").versions(() -> current())` gives both versions, and which files changed.
+
 ### Without JUnit
 
 ```java
@@ -295,7 +333,7 @@ It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. verdict4j n
 
 - **0.1.0, released:** case files, repeated runs (in parallel if you like), exact checks, the paired comparison and its verdict, the JUnit extension, a Markdown report, a fake model and an OpenAI provider.
 - **0.2.0, released:** tokens, latency and cost per answer, each with an interval; a response cache, in memory for one test run or on disk between runs, so the baseline isn't paid for twice; scores instead of pass or fail; a blind AI judge for qualities like tone, with a check of how consistent the judge is.
-- **Next, CI:** a Maven plugin that takes the baseline from a git branch, and a GitHub Action that posts the comparison on the pull request.
+- **Next, CI:** the baseline from a git branch (on `main`); a Maven plugin that gathers every test JVM's results into one report and gates the build; a GitHub Action that posts the comparison on the pull request.
 - **Smarter runs:** how many more cases would settle a "can't tell yet"; stopping early once the answer is clear; a budget cap.
 - **Reach:** more providers, Spring AI and LangChain4j adapters, a Gradle plugin.
 - **History:** quality, cost and latency over time, on a static dashboard.
