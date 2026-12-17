@@ -300,6 +300,27 @@ class DiskCacheTest {
         assertEquals(ALL_CALLS / 2, names.stream().filter(name -> name.matches("candidate-[0-9a-f]{64}\\.json")).count());
     }
 
+    // What a disk cache is for: a call fails for good halfway, and the rerun pays only for the rest.
+    @Test
+    void aRerunAfterAFailedCallPaysOnlyForWhatWasntAsked() {
+        Counting counting = new Counting();
+        AtomicInteger asked = new AtomicInteger();
+        Model failsOnce = request -> {
+            if (asked.incrementAndGet() == 31) {
+                throw new IllegalStateException("the provider gave up");
+            }
+            return counting.generate(request);
+        };
+        Model model = failsOnce.named("m").withPrice(Price.usdPerMillionTokens(1, 1));
+
+        assertThrows(RunFailedException.class, () -> compare(onDisk(), model, model));
+        ExperimentResult rerun = compare(onDisk(), model, model);
+
+        assertEquals(ALL_CALLS, counting.calls.get(), "30 answers before the failure, then the other 50");
+        assertTrue(line(rerun, "spent").endsWith(" on 50 answers"), rerun.summary());
+        assertEquals("30 of 80 answers came from the cache", line(rerun, "cache"));
+    }
+
     @Test
     void runsBeyondTheKeptOnesAreNewCalls() {
         Counting counting = new Counting();

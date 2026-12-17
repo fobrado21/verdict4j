@@ -546,8 +546,20 @@ class VerdictExtensionTest {
 
         events.assertStatistics(stats -> stats.started(2).failed(2));
         assertInstanceOf(ExtensionConfigurationException.class, failure(events));
-        assertEquals("verdict4j.cache.dir is set, but verdict4j.cache is \"memory\": set verdict4j.cache=disk to keep "
-                + "answers there", failure(events).getMessage());
+        assertEquals("verdict4j.cache.dir is set, but verdict4j.cache isn't: set verdict4j.cache=disk to keep answers there",
+                failure(events).getMessage());
+    }
+
+    // With the directory in junit-platform.properties, -Dverdict4j.cache=off still gives one fresh run.
+    @Test
+    void anExplicitSettingBesideTheDirectoryIsAChoice(@TempDir Path dir) {
+        NamedTwoMetrics.CALLS.set(0);
+
+        withCache("disk", dir, NamedTwoMetrics.class).assertStatistics(stats -> stats.started(2).succeeded(2));
+        withCache("off", dir, NamedTwoMetrics.class).assertStatistics(stats -> stats.started(2).succeeded(2));
+        withCache("memory", dir, NamedTwoMetrics.class).assertStatistics(stats -> stats.started(2).succeeded(2));
+
+        assertEquals(160 + 2 * 160 + 160, NamedTwoMetrics.CALLS.get(), "off asks every time, memory once per run");
     }
 
     @Test

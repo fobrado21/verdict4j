@@ -189,11 +189,11 @@ latency    not measured: 80 of 160 runs replayed answers from an earlier session
 
 - The name is all the cache knows of a model. Change it whenever the model or a setting changes, or the cache will replay the old answers. A dated model version is safer than an alias the provider moves to new versions; the `cache` line gives the day of the oldest answer it replayed.
 - A model without a name is kept in memory only, and the `cache` line says how many answers weren't saved.
-- Latency is compared only between answers asked in the same session: last week's server load says nothing about today's. Tokens and cost are compared as usual, and a full replay of one earlier run shows the latency it measured.
+- Latency is compared only between answers asked in the same session: last week's server load says nothing about today's. Tokens and cost are compared as usual. A full replay of one earlier run shows the latency it measured; once a comparison's answers span two sessions (a kept baseline, a resumed run, added runs), its latency stays "not measured" until you run it once with `-Dverdict4j.cache=off`, or delete its files.
 - A kept baseline is one draw of the model's noise, and every candidate compared with it shares that draw. With no real change, about 1 kept baseline in 10 calls a winner for 1 candidate in 5 or more, nearly always in the same direction. If several candidates all come out "better" against the same kept answers, delete the baseline's files (`baseline-*.json`) and run again.
-- Nothing expires: delete files, or the whole directory, to ask again. Each side's files start with its name, so the two sides never share an answer.
+- Nothing expires: delete files, or the whole directory, to ask again. Each side's files start with its name, so the two sides never share an answer. Every prompt you try leaves its candidate's files behind; `candidate-*.json` is always safe to delete.
 - Each file holds one answer, with its prompt and input, in plain text. A new directory gets a `.gitignore`, so git leaves it out; delete that file to commit the answers.
-- Several test JVMs can share the directory (Surefire's `forkCount`, say).
+- Several test JVMs can share the directory (Surefire's `forkCount`, say). Two of them asking for the same answer at the same moment both call, and the last one saved is kept: on that first run, two metrics split across JVMs can see different answers.
 - A judge's calls aren't kept yet, so a rerun pays for its scores again.
 - Without JUnit: `Experiment.withCache(ResponseCache.onDisk(Path.of(".verdict4j/cache")))`.
 

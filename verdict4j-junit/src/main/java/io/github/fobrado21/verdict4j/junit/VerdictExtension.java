@@ -156,13 +156,15 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
     // One cache per test run, like the report: a second @Cases method over the same versions takes
     // the first one's answers instead of paying for them again. On disk, so does the next run.
     private static ResponseCache cache(ExtensionContext context) {
-        String setting = context.getConfigurationParameter(CACHE).orElse("memory").trim();
+        Optional<String> chosen = context.getConfigurationParameter(CACHE).map(String::trim);
         Optional<String> directory = context.getConfigurationParameter(CACHE_DIR).map(String::trim);
-        if (directory.isPresent() && !setting.equals("disk")) {
-            // Otherwise someone who set only the directory would think answers are kept, and pay again.
-            throw new ExtensionConfigurationException(CACHE_DIR + " is set, but " + CACHE + " is \"" + setting
-                    + "\": set " + CACHE + "=disk to keep answers there");
+        if (directory.isPresent() && chosen.isEmpty()) {
+            // Someone who set only the directory would think answers are kept, and pay on every run. An
+            // explicit "off" or "memory" beside it is a choice, such as one fresh run.
+            throw new ExtensionConfigurationException(CACHE_DIR + " is set, but " + CACHE
+                    + " isn't: set " + CACHE + "=disk to keep answers there");
         }
+        String setting = chosen.orElse("memory");
         ExtensionContext.Store store = context.getRoot().getStore(NAMESPACE);
         switch (setting) {
             case "memory":

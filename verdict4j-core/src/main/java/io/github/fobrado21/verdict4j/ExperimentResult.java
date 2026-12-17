@@ -68,8 +68,10 @@ public final class ExperimentResult {
 
     /**
      * Seconds per answer spent in model calls through {@link PromptUnderTest#run}, on each side.
-     * Empty unless every run on both sides made such a call on its own thread. With several runs at
-     * a time ({@link Experiment#withConcurrency}) it includes any wait at the server.
+     * Empty unless every run on both sides made such a call on its own thread, and every answer was
+     * asked in one session: answers a {@link ResponseCache#onDisk disk cache} kept from another day
+     * don't compare with today's. With several runs at a time ({@link Experiment#withConcurrency})
+     * it includes any wait at the server.
      */
     public Optional<Change> latencySeconds() {
         return Optional.ofNullable(measures.latencySeconds);
