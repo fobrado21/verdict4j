@@ -408,13 +408,15 @@ Plus a Markdown report of the whole run, latency with a real model, a `cache` li
 |---|---|
 | **1. Core** (done: 0.1.0) | The case dataset (JSONL); repeated runs; exact checks; the paired bootstrap comparison and the verdict; a console and Markdown report; the JUnit extension; the fake model; one real provider. |
 | **2. Judge + cost** (done: 0.2.0) | The blind AI judge with a measure of its reliability (score the same answer twice); tokens, cost and latency; a response cache, so the baseline is not paid for twice. |
-| 3. CI | A Maven plugin that takes the baseline from a git branch; a GitHub Action that posts the comparison on the pull request. |
+| **3. CI** (next) | A Maven plugin that takes the baseline from a git branch; a GitHub Action that posts the comparison on the pull request. |
 | 4. Smart runs | Estimate how many cases settle an unclear result; stop early when the result is confident; a budget cap. |
 | 5. Reach | More providers; adapters for Spring AI and LangChain4j; a Gradle plugin. |
 | 6. History | Quality, cost and latency over time, on a static HTML dashboard. |
 
-**Releases:** `main` is at `0.2.0`, set for its release; then the next snapshot (step 5 of `RELEASING.md`). Steps in `RELEASING.md`.
-- **0.2.0**, all of Phase 2: tokens, latency and cost; the response cache in memory and on disk; scores; the blind judge. Its release PR also priced the sample's stand-ins, which couldn't happen sooner: the sample's POM named 0.1.0, which has no `Price`.
+**Releases:** `main` is at `0.3.0-SNAPSHOT`, and `verdict4j.api.baseline` is `0.2.0`. Steps in `RELEASING.md`.
+- **0.2.0**, all of Phase 2: tokens, latency and cost; the response cache in memory and on disk; scores; the blind judge. Published to Maven Central on 2026-12-16 (the owner's time; 02:4x UTC on the 17th), tag `v0.2.0` on `22a654c`. Its release PR also priced the sample's stand-ins, which couldn't happen sooner: the sample's POM named 0.1.0, which has no `Price`.
+  - The workflow took 56 s and the Portal validated the upload 5 s after it. Maven Central served all 18 files by the time the owner reported Publish; each signature was good against the owner's key and each SHA-1 matched. The sample, built from an empty local repository, ran on 0.2.0 from Central and gave its README's verdicts and costs.
+  - The run warned that setup-java v6 deprecates `server-username` and `server-password`; its `action.yml` calls them aliases of `server-username-env-var` and `server-password-env-var`, which the workflow now uses. The next release is the first to run with them.
 - **Next, not a blocker:** keep a judge's calls in the response cache.
 - **0.1.0**, the first and all of Phase 1, plus parallel calls. Published to Maven Central on 2026-12-15 (the owner's time; 03:2x UTC on the 16th), tag `v0.1.0` on `6ad3605`.
 - What the first real release showed:

@@ -9,7 +9,7 @@
 
   <groupId>io.github.fobrado21</groupId>
   <artifactId>verdict4j-parent</artifactId>
-  <version>0.2.0</version>
+  <version>0.3.0-SNAPSHOT</version>
   <packaging>pom</packaging>
 
   <name>verdict4j</name>
@@ -62,7 +62,7 @@
     <junit.version>5.10.5</junit.version>
     <!-- The last release. The build fails on any change to the public API that would break code
          compiled against it; see CLAUDE.md. Set it to each new release in RELEASING.md's last step. -->
-    <verdict4j.api.baseline>0.1.0</verdict4j.api.baseline>
+    <verdict4j.api.baseline>0.2.0</verdict4j.api.baseline>
   </properties>
 
   <dependencyManagement>
