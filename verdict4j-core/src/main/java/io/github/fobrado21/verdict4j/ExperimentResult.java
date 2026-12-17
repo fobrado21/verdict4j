@@ -2,6 +2,8 @@ package io.github.fobrado21.verdict4j;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -9,6 +11,8 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.DoubleFunction;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * What an {@link Experiment} found: the comparison of pass rates, how each case did, and, for calls
@@ -64,8 +68,10 @@ public final class ExperimentResult {
 
     /**
      * Seconds per answer spent in model calls through {@link PromptUnderTest#run}, on each side.
-     * Empty unless every run on both sides made such a call on its own thread. With several runs at
-     * a time ({@link Experiment#withConcurrency}) it includes any wait at the server.
+     * Empty unless every run on both sides made such a call on its own thread, and every answer was
+     * asked in one session: answers a {@link ResponseCache#onDisk disk cache} kept from another day
+     * don't compare with today's. With several runs at a time ({@link Experiment#withConcurrency})
+     * it includes any wait at the server.
      */
     public Optional<Change> latencySeconds() {
         return Optional.ofNullable(measures.latencySeconds);
@@ -144,7 +150,11 @@ public final class ExperimentResult {
                     row.name(), row.baseline(), row.candidate(), row.change()));
         }
         spent().ifPresent(spent -> text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "spent", spent)));
-        fromCache().ifPresent(cached -> text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "cache", cached)));
+        String cache = Stream.concat(fromCache().stream(), unsaved().map(unsaved -> unsaved[0] + ": " + unsaved[1]).stream())
+                .collect(Collectors.joining("; "));
+        if (!cache.isEmpty()) {
+            text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "cache", cache));
+        }
         judge().ifPresent(judge -> text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "judge", judge)));
         for (String[] missing : notMeasured()) {
             text.append('\n').append(String.format(Locale.ROOT, "%-10s not measured: %s", missing[0], missing[1]));
@@ -255,14 +265,36 @@ public final class ExperimentResult {
                 + " answers (" + Math.round(100.0 * measures.sameScoreTwice / measures.scoredTwice) + "%); " + calls);
     }
 
-    /** How many answers a {@link ResponseCache} gave: "80 of 160 answers came from the cache". */
+    /**
+     * How many answers a {@link ResponseCache} gave: "80 of 160 answers came from the cache", with the
+     * day the oldest was asked, in this machine's time zone, when some came from an earlier session,
+     * so an old answer can't pass for a new one.
+     */
     Optional<String> fromCache() {
         int cached = measures.cachedAnswers;
         if (cached == 0) {
             return Optional.empty();
         }
-        return Optional.of((cached == measures.runs ? "all " + cached : cached + " of " + measures.runs)
-                + " answers came from the cache");
+        String text = (cached == measures.runs ? "all " + cached : cached + " of " + measures.runs)
+                + " answers came from the cache";
+        if (measures.earliestReplayedMillis != Long.MAX_VALUE) {
+            text += ", the oldest from "
+                    + Instant.ofEpochMilli(measures.earliestReplayedMillis).atZone(ZoneId.systemDefault()).toLocalDate();
+        }
+        return Optional.of(text);
+    }
+
+    /**
+     * New answers a cache on disk didn't save, and the first reason: {"3 new answers weren't saved",
+     * reason}. The reason quotes a model or an exception, so the report puts it in a code span.
+     */
+    Optional<String[]> unsaved() {
+        int unsaved = measures.unsavedAnswers;
+        if (unsaved == 0) {
+            return Optional.empty();
+        }
+        return Optional.of(new String[] {unsaved + (unsaved == 1 ? " new answer wasn't" : " new answers weren't")
+                + " saved", measures.unsavedReason});
     }
 
     /**
@@ -275,6 +307,9 @@ public final class ExperimentResult {
         if (measures.untimedRuns > 0 && measures.anyTimed()) {
             missing.add(new String[] {"latency",
                     measures.untimedRuns + " of " + all + " runs made no call through PromptUnderTest.run"});
+        } else if (measures.sessionsDiffer && measures.slowerSideSeconds >= SLOWEST_LATENCY_NOT_SHOWN) {
+            missing.add(new String[] {"latency", measures.replayedRuns + " of " + all
+                    + " runs replayed answers from an earlier session, and times from different sessions can't be compared"});
         }
         if (measures.runsWithoutTokens > 0 && measures.anyTokens()) {
             missing.add(new String[] {"tokens", measures.runsWithoutTokens + " of " + all + " runs came without token counts"});

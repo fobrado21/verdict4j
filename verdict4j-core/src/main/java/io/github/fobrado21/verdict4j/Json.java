@@ -51,6 +51,38 @@ final class Json {
         return parse(text, true);
     }
 
+    /**
+     * {@code text} as a JSON string, which {@link #parse} reads back exactly. Control characters and
+     * any surrogate that isn't half of a pair are escaped: written raw, UTF-8 would replace a lone
+     * one with '?'.
+     */
+    static String quote(String text) {
+        StringBuilder out = new StringBuilder(text.length() + 2).append('"');
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            switch (c) {
+                case '"' -> out.append("\\\"");
+                case '\\' -> out.append("\\\\");
+                case '\n' -> out.append("\\n");
+                case '\r' -> out.append("\\r");
+                case '\t' -> out.append("\\t");
+                case '\b' -> out.append("\\b");
+                case '\f' -> out.append("\\f");
+                default -> {
+                    if (Character.isHighSurrogate(c) && i + 1 < text.length()
+                            && Character.isLowSurrogate(text.charAt(i + 1))) {
+                        out.append(c).append(text.charAt(++i));
+                    } else if (c < 0x20 || Character.isSurrogate(c)) {
+                        out.append("\\u").append(Integer.toHexString(c | 0x10000).substring(1));
+                    } else {
+                        out.append(c);
+                    }
+                }
+            }
+        }
+        return out.append('"').toString();
+    }
+
     private static JsonValue parse(String text, boolean allowRepeatedKeys) {
         Json parser = new Json(Objects.requireNonNull(text, "text"), allowRepeatedKeys);
         parser.skipWhitespace();

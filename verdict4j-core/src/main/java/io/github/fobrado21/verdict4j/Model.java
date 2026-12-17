@@ -23,4 +23,20 @@ public interface Model {
     default Model withPrice(Price price) {
         return new PricedModel(this, price);
     }
+
+    /**
+     * This model, under a name that says which model and which settings answer, such as
+     * {@code "gpt-4o-mini-2024-07-18, temperature 1"}. A {@link ResponseCache#onDisk disk cache}
+     * keeps answers only for named models, and the name is all it knows of them: change the name
+     * whenever the model or a setting changes, or it will replay the old answers as this model's.
+     * A dated model version is safer than an alias the provider moves to new versions.
+     *
+     * <p>The name doesn't change how the model answers, and works with {@link #withPrice} in either
+     * order; the last name given wins.
+     *
+     * @throws IllegalArgumentException if {@code name} is blank
+     */
+    default Model named(String name) {
+        return new NamedModel(this, name);
+    }
 }

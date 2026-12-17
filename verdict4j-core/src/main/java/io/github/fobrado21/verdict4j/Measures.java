@@ -1,6 +1,9 @@
 package io.github.fobrado21.verdict4j;
 
 import io.github.fobrado21.verdict4j.RunMeter.RunUsage;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 
@@ -24,6 +27,16 @@ final class Measures {
     final boolean judgeCostKnown;
     final int scoredTwice;
     final int sameScoreTwice;
+    /** Runs with an answer replayed from another session than this JVM's. */
+    final int replayedRuns;
+    /** The answers were asked in more than one session, so their times don't compare. */
+    final boolean sessionsDiffer;
+    /** When the oldest answer replayed from another session was asked, or {@code Long.MAX_VALUE}. */
+    final long earliestReplayedMillis;
+    final int unsavedAnswers;
+    final String unsavedReason;
+    /** The slower side's average time per answer, compared or not; 0 when some run made no call. */
+    final double slowerSideSeconds;
     final Change latencySeconds;
     final Change inputTokens;
     final Change outputTokens;
@@ -45,8 +58,35 @@ final class Measures {
         judgeCostKnown = count(baseline, usage -> !usage.judgeCostKnown()) + count(candidate, usage -> !usage.judgeCostKnown()) == 0;
         scoredTwice = (int) (sum(baseline, RunUsage::scoredTwice) + sum(candidate, RunUsage::scoredTwice));
         sameScoreTwice = (int) (sum(baseline, RunUsage::sameScoreTwice) + sum(candidate, RunUsage::sameScoreTwice));
-        latencySeconds = untimedRuns > 0 ? null
-                : change(bootstrap, baseline, candidate, usage -> usage.nanos() / 1e9);
+        Set<String> sessions = new HashSet<>();
+        boolean mixed = false;
+        int replayed = 0;
+        long earliest = Long.MAX_VALUE;
+        int unsaved = 0;
+        String reason = null;
+        for (RunUsage[][] side : List.of(baseline, candidate)) {
+            for (RunUsage[] runs : side) {
+                for (RunUsage run : runs) {
+                    if (run.session() != null) {
+                        sessions.add(run.session());
+                    }
+                    mixed |= run.mixedSessions();
+                    replayed += run.earliestReplayedMillis() != Long.MAX_VALUE ? 1 : 0;
+                    earliest = Math.min(earliest, run.earliestReplayedMillis());
+                    unsaved += run.unsavedCalls();
+                    reason = reason == null ? run.unsavedReason() : reason;
+                }
+            }
+        }
+        replayedRuns = replayed;
+        sessionsDiffer = mixed || sessions.size() > 1;
+        earliestReplayedMillis = earliest;
+        unsavedAnswers = unsaved;
+        unsavedReason = reason;
+        Change latency = untimedRuns > 0 ? null : change(bootstrap, baseline, candidate, usage -> usage.nanos() / 1e9);
+        slowerSideSeconds = latency == null ? 0 : Math.max(latency.baseline(), latency.candidate());
+        // Times from different sessions would compare the server's load on two days, not the versions.
+        latencySeconds = sessionsDiffer ? null : latency;
         inputTokens = runsWithoutTokens > 0 ? null
                 : change(bootstrap, baseline, candidate, usage -> usage.inputTokens());
         outputTokens = runsWithoutTokens > 0 ? null
