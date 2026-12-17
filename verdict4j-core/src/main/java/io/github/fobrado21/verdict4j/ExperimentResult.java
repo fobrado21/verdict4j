@@ -145,6 +145,7 @@ public final class ExperimentResult {
         }
         spent().ifPresent(spent -> text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "spent", spent)));
         fromCache().ifPresent(cached -> text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "cache", cached)));
+        judge().ifPresent(judge -> text.append('\n').append(String.format(Locale.ROOT, "%-10s %s", "judge", judge)));
         for (String[] missing : notMeasured()) {
             text.append('\n').append(String.format(Locale.ROOT, "%-10s not measured: %s", missing[0], missing[1]));
         }
@@ -236,6 +237,22 @@ public final class ExperimentResult {
             return Optional.empty();
         }
         return Optional.of(usd(measures.newCostUsd) + " on " + measures.newAnswers + " answers");
+    }
+
+    /**
+     * What a {@link Judge} did: how often it gave an answer scored twice the same score, and its
+     * calls, with their cost when every call had one.
+     */
+    Optional<String> judge() {
+        if (measures.judgeCalls == 0) {
+            return Optional.empty();
+        }
+        String calls = measures.judgeCalls + " calls" + (measures.judgeCostKnown ? ", " + usd(measures.judgeCostUsd) : "");
+        if (measures.scoredTwice == 0) {
+            return Optional.of(calls);
+        }
+        return Optional.of("gave the same score twice on " + measures.sameScoreTwice + " of " + measures.scoredTwice
+                + " answers (" + Math.round(100.0 * measures.sameScoreTwice / measures.scoredTwice) + "%); " + calls);
     }
 
     /** How many answers a {@link ResponseCache} gave: "80 of 160 answers came from the cache". */

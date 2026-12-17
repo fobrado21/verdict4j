@@ -208,7 +208,8 @@ public final class AnswerCheck {
         return new CheckFailedError(problem + ". Answer: " + excerpt(answer));
     }
 
-    private static String excerpt(String answer) {
+    /** The text quoted and escaped, cut to 200 characters with its length: for any message that shows an answer. */
+    static String excerpt(String answer) {
         int length = answer.codePointCount(0, answer.length());
         if (length <= EXCERPT_LENGTH) {
             return quote(answer);

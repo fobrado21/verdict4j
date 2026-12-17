@@ -19,6 +19,11 @@ final class Measures {
     final int cachedAnswers;
     final int newAnswers;
     final double newCostUsd;
+    final int judgeCalls;
+    final double judgeCostUsd;
+    final boolean judgeCostKnown;
+    final int scoredTwice;
+    final int sameScoreTwice;
     final Change latencySeconds;
     final Change inputTokens;
     final Change outputTokens;
@@ -35,6 +40,11 @@ final class Measures {
         newAnswers = count(baseline, usage -> usage.timed() && !usage.fromCache())
                 + count(candidate, usage -> usage.timed() && !usage.fromCache());
         newCostUsd = sum(baseline, RunUsage::newCostUsd) + sum(candidate, RunUsage::newCostUsd);
+        judgeCalls = (int) (sum(baseline, RunUsage::judgeCalls) + sum(candidate, RunUsage::judgeCalls));
+        judgeCostUsd = sum(baseline, RunUsage::judgeCostUsd) + sum(candidate, RunUsage::judgeCostUsd);
+        judgeCostKnown = count(baseline, usage -> !usage.judgeCostKnown()) + count(candidate, usage -> !usage.judgeCostKnown()) == 0;
+        scoredTwice = (int) (sum(baseline, RunUsage::scoredTwice) + sum(candidate, RunUsage::scoredTwice));
+        sameScoreTwice = (int) (sum(baseline, RunUsage::sameScoreTwice) + sum(candidate, RunUsage::sameScoreTwice));
         latencySeconds = untimedRuns > 0 ? null
                 : change(bootstrap, baseline, candidate, usage -> usage.nanos() / 1e9);
         inputTokens = runsWithoutTokens > 0 ? null

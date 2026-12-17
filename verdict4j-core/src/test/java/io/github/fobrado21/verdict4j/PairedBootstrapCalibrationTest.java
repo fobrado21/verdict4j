@@ -75,6 +75,31 @@ class PairedBootstrapCalibrationTest {
         assertFalseAlarmRates(tally);
     }
 
+    // The whole path with a judge: versions whose answers vary in quality, and a noisy fake judge
+    // reading that quality through Judge's prompt, parser and second scoring. No change.
+    @Test
+    void withNoChangeANoisyJudgeCallsAWinnerAboutFivePercentOfTheTime() {
+        Random random = new Random(24);
+        long[] scenarioSeeds = new long[SIMULATIONS];
+        long[] bootstrapSeeds = new long[SIMULATIONS];
+        for (int i = 0; i < SIMULATIONS; i++) {
+            scenarioSeeds[i] = random.nextLong();
+            bootstrapSeeds[i] = random.nextLong();
+        }
+        Comparison[] results = new Comparison[SIMULATIONS];
+        Arrays.parallelSetAll(results, i -> {
+            Simulation.Dataset judged = Simulation.judgedThroughExperiment(new Random(scenarioSeeds[i]), 200, 3);
+            return BOOTSTRAP.withSeed(bootstrapSeeds[i]).compare(judged.baseline(), judged.candidate());
+        });
+        int better = 0;
+        int worse = 0;
+        for (Comparison result : results) {
+            better += result.verdict() == Verdict.BETTER ? 1 : 0;
+            worse += result.verdict() == Verdict.WORSE ? 1 : 0;
+        }
+        assertFalseAlarmRates(new Tally(better, worse, 0));
+    }
+
     @Test
     void withARealChangeTheIntervalCoversTheTruthAboutNinetyFivePercentOfTheTime() {
         Tally tally = simulate(3, random -> Simulation.scores(random, 200, 5, 0.15), 0.15);

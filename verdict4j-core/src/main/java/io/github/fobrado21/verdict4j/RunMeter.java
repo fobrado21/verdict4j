@@ -33,6 +33,11 @@ final class RunMeter {
     private double newCostUsd;
     private boolean tokensKnown = true;
     private boolean costKnown = true;
+    private int judgeCalls;
+    private double judgeCostUsd;
+    private boolean judgeCostKnown = true;
+    private int scoredTwice;
+    private int sameScoreTwice;
     private RunMeter previous;
 
     private RunMeter(String side, String caseKey, int run, ResponseCache cache) {
@@ -56,6 +61,11 @@ final class RunMeter {
 
     String side() {
         return side;
+    }
+
+    /** Which run of its case this is, from 1. */
+    int run() {
+        return run;
     }
 
     ResponseCache cache() {
@@ -113,9 +123,30 @@ final class RunMeter {
         }
     }
 
+    /** Records one of a {@link Judge}'s calls: the evaluation's cost, kept apart from the version's. */
+    static void recordJudge(long nanos, ModelResponse response) {
+        RunMeter meter = CURRENT.get();
+        if (meter == null) {
+            return;
+        }
+        meter.judgeCalls++;
+        if (response.costUsd().isPresent()) {
+            meter.judgeCostUsd += response.costUsd().getAsDouble();
+        } else {
+            meter.judgeCostKnown = false;
+        }
+    }
+
+    /** Records a {@link Judge}'s two scores for the same answer. */
+    void recordAgreement(int first, int second) {
+        scoredTwice++;
+        sameScoreTwice += first == second ? 1 : 0;
+    }
+
     RunUsage usage() {
         return new RunUsage(calls, cachedCalls, nanos, inputTokens, outputTokens, costUsd, newCostUsd,
-                calls > 0 && tokensKnown, calls > 0 && costKnown);
+                calls > 0 && tokensKnown, calls > 0 && costKnown,
+                judgeCalls, judgeCostUsd, judgeCalls == 0 || judgeCostKnown, scoredTwice, sameScoreTwice);
     }
 
     /**
@@ -123,9 +154,10 @@ final class RunMeter {
      * cost when known, and what the new ones cost now.
      */
     record RunUsage(int calls, int cachedCalls, long nanos, long inputTokens, long outputTokens, double costUsd,
-            double newCostUsd, boolean tokensKnown, boolean costKnown) {
+            double newCostUsd, boolean tokensKnown, boolean costKnown,
+            int judgeCalls, double judgeCostUsd, boolean judgeCostKnown, int scoredTwice, int sameScoreTwice) {
 
-        static final RunUsage NONE = new RunUsage(0, 0, 0, 0, 0, 0, 0, false, false);
+        static final RunUsage NONE = new RunUsage(0, 0, 0, 0, 0, 0, 0, false, false, 0, 0, true, 0, 0);
 
         boolean timed() {
             return calls > 0;
