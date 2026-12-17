@@ -501,11 +501,77 @@ class VerdictExtensionTest {
 
     @Test
     void theCacheSettingMustBeKnown() {
-        EngineTestKit.engine("junit-jupiter")
-                .configurationParameter("verdict4j.cache", "disk")
-                .configurationParameter("verdict4j.report.file", "")
-                .selectors(selectClass(TwoMetrics.class))
-                .execute().testEvents().assertStatistics(stats -> stats.started(2).failed(2));
+        Events events = withCache("file", null, TwoMetrics.class);
+
+        events.assertStatistics(stats -> stats.started(2).failed(2));
+        assertEquals("verdict4j.cache must be \"memory\", \"disk\" or \"off\", got \"file\"", failure(events).getMessage());
+    }
+
+    // The next test run, even in a new JVM, takes the answers from disk and makes no calls.
+    @Test
+    void aDiskCacheOutlivesTheTestRun(@TempDir Path dir) {
+        NamedTwoMetrics.CALLS.set(0);
+
+        withCache("disk", dir, NamedTwoMetrics.class).assertStatistics(stats -> stats.started(2).succeeded(2));
+        Events again = withCache("disk", dir, NamedTwoMetrics.class);
+
+        again.assertStatistics(stats -> stats.started(2).succeeded(2));
+        assertEquals(40 * 2 * 2, NamedTwoMetrics.CALLS.get(), "only the first method of the first run called");
+        List<String> summaries = again.reportingEntryPublished().stream()
+                .map(event -> event.getRequiredPayload(ReportEntry.class).getKeyValuePairs().get("verdict4j"))
+                .toList();
+        summaries.forEach(summary -> assertTrue(summary.contains("\ncache      all 160 answers came from the cache"), summary));
+    }
+
+    // Without a name the model can't be known again, so its answers stay in memory, and the summary
+    // says so rather than letting every run pay quietly.
+    @Test
+    void aDiskCacheSaysWhenAModelHasNoName(@TempDir Path dir) {
+        TwoMetrics.CALLS.set(0);
+
+        Events events = withCache("disk", dir, TwoMetrics.class);
+
+        events.assertStatistics(stats -> stats.started(2).succeeded(2));
+        assertEquals(40 * 2 * 2, TwoMetrics.CALLS.get(), "the second method still took the first one's answers");
+        String first = events.reportingEntryPublished().stream()
+                .map(event -> event.getRequiredPayload(ReportEntry.class).getKeyValuePairs().get("verdict4j"))
+                .findFirst().orElseThrow();
+        assertTrue(first.contains("\ncache      160 new answers weren't saved: ") && first.contains(" has no name"), first);
+    }
+
+    // Setting only the directory would look like a disk cache and pay on every run.
+    @Test
+    void aCacheDirectoryWithoutADiskCacheIsAMistake(@TempDir Path dir) {
+        Events events = withCache(null, dir, TwoMetrics.class);
+
+        events.assertStatistics(stats -> stats.started(2).failed(2));
+        assertInstanceOf(ExtensionConfigurationException.class, failure(events));
+        assertEquals("verdict4j.cache.dir is set, but verdict4j.cache is \"memory\": set verdict4j.cache=disk to keep "
+                + "answers there", failure(events).getMessage());
+    }
+
+    @Test
+    void aCacheDirectoryThatCantBeMadeFailsBeforeAnyCall(@TempDir Path dir) throws IOException {
+        TwoMetrics.CALLS.set(0);
+        Path file = Files.writeString(dir.resolve("taken"), "a file");
+
+        Events events = withCache("disk", file.resolve("cache"), TwoMetrics.class);
+
+        events.assertStatistics(stats -> stats.started(2).failed(2));
+        assertInstanceOf(ExtensionConfigurationException.class, failure(events));
+        assertTrue(failure(events).getMessage().startsWith("couldn't create the cache directory "), failure(events).getMessage());
+        assertEquals(0, TwoMetrics.CALLS.get());
+    }
+
+    private static Events withCache(String cache, Path dir, Class<?> fixture) {
+        EngineTestKit.Builder engine = EngineTestKit.engine("junit-jupiter").configurationParameter("verdict4j.report.file", "");
+        if (cache != null) {
+            engine = engine.configurationParameter("verdict4j.cache", cache);
+        }
+        if (dir != null) {
+            engine = engine.configurationParameter("verdict4j.cache.dir", dir.toString());
+        }
+        return engine.selectors(selectClass(fixture)).execute().testEvents();
     }
 
     @TestMethodOrder(MethodOrderer.MethodName.class)
@@ -515,6 +581,35 @@ class VerdictExtensionTest {
             CALLS.incrementAndGet();
             return ModelResponse.of("Order " + request.userMessage().replaceAll("\\D", ""), 30, 10);
         };
+
+        @Baseline
+        static PromptUnderTest before() {
+            return PromptUnderTest.of("Answer.", MODEL);
+        }
+
+        @Candidate
+        static PromptUnderTest after() {
+            return PromptUnderTest.of("Answer briefly.", MODEL);
+        }
+
+        @Cases(value = "cases/orders.jsonl", runs = 2)
+        void a_repeatsTheOrderNumber(Case c, PromptUnderTest reply) {
+            reply.run(c.input());
+        }
+
+        @Cases(value = "cases/orders.jsonl", runs = 2)
+        void b_staysShort(Case c, PromptUnderTest reply) {
+            reply.run(c.input());
+        }
+    }
+
+    @TestMethodOrder(MethodOrderer.MethodName.class)
+    static class NamedTwoMetrics {
+        static final AtomicInteger CALLS = new AtomicInteger();
+        static final Model MODEL = ((Model) request -> {
+            CALLS.incrementAndGet();
+            return ModelResponse.of("Order " + request.userMessage().replaceAll("\\D", ""), 30, 10);
+        }).named("orders model");
 
         @Baseline
         static PromptUnderTest before() {

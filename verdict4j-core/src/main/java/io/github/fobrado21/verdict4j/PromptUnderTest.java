@@ -65,15 +65,16 @@ public final class PromptUnderTest {
         ResponseCache cache = meter == null ? null : meter.cache();
         if (cache == null) {
             ResponseCache.Recorded call = call(model, request);
-            RunMeter.record(call.nanos(), call.response(), false);
+            RunMeter.record(call, call.response(), false, null);
             return call.response().text();
         }
         // The cache keeps what the model itself answered and prices it afterwards, so a new price
         // needs no new call.
         Model unpriced = PricedModel.unpriced(model);
-        ResponseCache.Answer answer = cache.answer(meter.slot(unpriced, request), () -> call(unpriced, request));
+        ResponseCache.Answer answer = cache.answer(meter.slot(cache.identity(model), request),
+                () -> call(unpriced, request));
         ModelResponse response = PricedModel.priced(model, answer.recorded().response());
-        RunMeter.record(answer.recorded().nanos(), response, answer.fromCache());
+        RunMeter.record(answer.recorded(), response, answer.fromCache(), answer.notSaved());
         return response.text();
     }
 
@@ -81,7 +82,7 @@ public final class PromptUnderTest {
         long start = RunMeter.now();
         ModelResponse response = model.generate(request);
         long nanos = RunMeter.now() - start;
-        return new ResponseCache.Recorded(Objects.requireNonNull(response, () -> model + " returned no response"), nanos);
+        return ResponseCache.Recorded.now(Objects.requireNonNull(response, () -> model + " returned no response"), nanos);
     }
 
     public String systemPrompt() {

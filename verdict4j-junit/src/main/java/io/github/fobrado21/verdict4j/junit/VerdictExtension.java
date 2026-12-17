@@ -45,8 +45,15 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
     static final String REPORT_FILE = "verdict4j.report.file";
     static final String DEFAULT_REPORT_FILE = "target/verdict4j/report.md";
 
-    /** JUnit configuration parameter: "memory" (the default) keeps answers for the test run, "off" doesn't. */
+    /**
+     * JUnit configuration parameter: "memory" (the default) keeps answers for the test run, "disk" also
+     * in files for later runs, "off" doesn't keep them.
+     */
     static final String CACHE = "verdict4j.cache";
+
+    /** JUnit configuration parameter: the directory of a "disk" cache. */
+    static final String CACHE_DIR = "verdict4j.cache.dir";
+    static final String DEFAULT_CACHE_DIR = ".verdict4j/cache";
 
     @Override
     public boolean supportsParameter(ParameterContext parameter, ExtensionContext context) {
@@ -147,18 +154,33 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
     }
 
     // One cache per test run, like the report: a second @Cases method over the same versions takes
-    // the first one's answers instead of paying for them again.
+    // the first one's answers instead of paying for them again. On disk, so does the next run.
     private static ResponseCache cache(ExtensionContext context) {
         String setting = context.getConfigurationParameter(CACHE).orElse("memory").trim();
+        Optional<String> directory = context.getConfigurationParameter(CACHE_DIR).map(String::trim);
+        if (directory.isPresent() && !setting.equals("disk")) {
+            // Otherwise someone who set only the directory would think answers are kept, and pay again.
+            throw new ExtensionConfigurationException(CACHE_DIR + " is set, but " + CACHE + " is \"" + setting
+                    + "\": set " + CACHE + "=disk to keep answers there");
+        }
+        ExtensionContext.Store store = context.getRoot().getStore(NAMESPACE);
         switch (setting) {
             case "memory":
-                return context.getRoot().getStore(NAMESPACE)
-                        .getOrComputeIfAbsent(ResponseCache.class.getName(), key -> ResponseCache.inMemory(), ResponseCache.class);
+                return store.getOrComputeIfAbsent(ResponseCache.class.getName(), key -> ResponseCache.inMemory(),
+                        ResponseCache.class);
+            case "disk":
+                Path path = Path.of(directory.filter(dir -> !dir.isEmpty()).orElse(DEFAULT_CACHE_DIR));
+                try {
+                    return store.getOrComputeIfAbsent(ResponseCache.class.getName(), key -> ResponseCache.onDisk(path),
+                            ResponseCache.class);
+                } catch (UncheckedIOException e) {
+                    throw new ExtensionConfigurationException(e.getMessage() + ": " + e.getCause(), e);
+                }
             case "off":
                 return null;
             default:
                 throw new ExtensionConfigurationException(
-                        CACHE + " must be \"memory\" or \"off\", got \"" + setting + "\"");
+                        CACHE + " must be \"memory\", \"disk\" or \"off\", got \"" + setting + "\"");
         }
     }
 
