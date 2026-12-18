@@ -29,7 +29,8 @@ public final class PromptUnderTest {
 
     /**
      * Reads the system prompt from a UTF-8 file on the classpath, such as
-     * {@code prompts/support.txt} under {@code src/test/resources}.
+     * {@code prompts/support.txt} under {@code src/test/resources}. While a {@link GitBaseline}
+     * builds the baseline, the file is read as it was at the git ref instead.
      *
      * @throws IllegalArgumentException if the file isn't there or isn't valid UTF-8
      */
@@ -37,6 +38,10 @@ public final class PromptUnderTest {
         Objects.requireNonNull(resource, "resource");
         Objects.requireNonNull(model, "model");
         String path = resource.startsWith("/") ? resource.substring(1) : resource;
+        return of(VersionFiles.text(path, () -> fromClasspath(path)), model);
+    }
+
+    private static String fromClasspath(String path) {
         ClassLoader loader = Thread.currentThread().getContextClassLoader();
         if (loader == null) {
             loader = PromptUnderTest.class.getClassLoader();
@@ -46,7 +51,7 @@ public final class PromptUnderTest {
                 throw new IllegalArgumentException(
                         "prompt " + path + " isn't on the classpath; put it under src/test/resources/" + path);
             }
-            return of(decode(in.readAllBytes(), path), model);
+            return decode(in.readAllBytes(), path);
         } catch (IOException e) {
             throw new UncheckedIOException("couldn't read prompt " + path, e);
         }
@@ -99,7 +104,7 @@ public final class PromptUnderTest {
         return "PromptUnderTest[" + start.replace("\n", " ") + "]";
     }
 
-    private static String decode(byte[] bytes, String path) {
+    static String decode(byte[] bytes, String path) {
         int start = bytes.length >= 3 && bytes[0] == (byte) 0xEF && bytes[1] == (byte) 0xBB && bytes[2] == (byte) 0xBF
                 ? 3 : 0;
         try {

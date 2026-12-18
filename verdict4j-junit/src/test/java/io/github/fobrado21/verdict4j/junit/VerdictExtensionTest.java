@@ -166,8 +166,9 @@ class VerdictExtensionTest {
 
     @Test
     void explainsAMissingBaseline() {
-        assertEquals("NoBaseline needs a method annotated @Baseline that returns the baseline version",
-                configurationProblem(NoBaseline.class));
+        assertEquals("NoBaseline needs a method annotated @Baseline that returns the baseline version, or "
+                + "verdict4j.baseline.ref set to a git ref, such as origin/main, to compare the @Candidate with its "
+                + "files at that ref", configurationProblem(NoBaseline.class));
     }
 
     @Test
@@ -575,6 +576,168 @@ class VerdictExtensionTest {
         assertEquals(0, TwoMetrics.CALLS.get());
     }
 
+    // A @Candidate alone, compared with its prompt as it was at a git ref: the same check scores
+    // the old prompt and the new one in one paired run.
+    @Test
+    void aCandidateAloneIsComparedWithItsPromptAtTheRef(@TempDir Path repo) throws IOException {
+        repoWithPrompt(repo, "Answer.\n", FROM_GIT_PROMPT);
+        FromGit.CALLS.set(0);
+
+        Events events = withRef("HEAD", repo, FromGit.class);
+
+        events.assertStatistics(stats -> stats.started(1).succeeded(1));
+        String summary = report(events);
+        assertTrue(summary.contains("\nbaseline   0.0% of runs passed\ncandidate  100.0% of runs passed\n"), summary);
+        assertTrue(summary.contains("\nverdict    better"), summary);
+        assertEquals(40 * 5 * 2, FromGit.CALLS.get());
+    }
+
+    // On a pull request that doesn't touch the prompt, the comparison costs nothing and can't
+    // raise a false alarm.
+    @Test
+    void anUnchangedPromptIsSkippedWithoutACall(@TempDir Path repo) throws IOException {
+        String head = repoWithPrompt(repo, FROM_GIT_PROMPT, FROM_GIT_PROMPT);
+        FromGit.CALLS.set(0);
+
+        Events events = withRef("HEAD", repo, FromGit.class);
+
+        events.assertStatistics(stats -> stats.started(1).aborted(1).failed(0));
+        assertEquals("unchanged since HEAD at " + head + " (prompts/from-git.txt), so there's nothing to compare",
+                abortReason(events));
+        assertEquals(0, FromGit.CALLS.get());
+    }
+
+    @Test
+    void aPromptNewSinceTheRefIsSkipped(@TempDir Path repo) throws IOException {
+        String head = repoWithPrompt(repo, null, FROM_GIT_PROMPT);
+        FromGit.CALLS.set(0);
+
+        Events events = withRef("HEAD", repo, FromGit.class);
+
+        events.assertStatistics(stats -> stats.started(1).aborted(1).failed(0));
+        assertEquals("prompts/from-git.txt is new since HEAD at " + head + ", so there's nothing to compare with",
+                abortReason(events));
+        assertEquals(0, FromGit.CALLS.get());
+    }
+
+    // Model calls cost money: a ref the clone hasn't got fails before any.
+    @Test
+    void aRefThatIsntThereFailsBeforeAnyCall(@TempDir Path repo) throws IOException {
+        repoWithPrompt(repo, "Answer.\n", FROM_GIT_PROMPT);
+        FromGit.CALLS.set(0);
+
+        Events events = withRef("origin/main", repo, FromGit.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertInstanceOf(ExtensionConfigurationException.class, failure(events));
+        assertEquals("origin/main isn't in this clone. Check the name, or fetch it first, such as "
+                + "git fetch --depth 1 origin main:refs/remotes/origin/main", failure(events).getMessage());
+        assertEquals(0, FromGit.CALLS.get());
+    }
+
+    // A candidate built without reading a file is the same version at every ref.
+    @Test
+    void aCandidateThatReadsNoFileIsAMistake(@TempDir Path repo) throws IOException {
+        repoWithPrompt(repo, "Answer.\n", FROM_GIT_PROMPT);
+
+        Events events = withRef("HEAD", repo, InlineCandidate.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertEquals(NO_FILE_READ, failure(events).getMessage());
+    }
+
+    // Read when the class was set up, before the candidate method ran: nothing to take from the ref.
+    @Test
+    void aPromptReadIntoAFieldIsAMistake(@TempDir Path repo) throws IOException {
+        repoWithPrompt(repo, "Answer.\n", FROM_GIT_PROMPT);
+
+        Events events = withRef("HEAD", repo, PromptInAField.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertEquals(NO_FILE_READ, failure(events).getMessage());
+    }
+
+    // Loaded on first use, inside the candidate method: read for the candidate only, so both
+    // versions would be the same prompt. Refused rather than paid for as a comparison.
+    @Test
+    void aPromptLoadedOnFirstUseIsRefused(@TempDir Path repo) throws IOException {
+        repoWithPrompt(repo, "Answer.\n", FROM_GIT_PROMPT);
+        FromGit.CALLS.set(0);
+
+        Events events = withRef("HEAD", repo, PromptLoadedOnFirstUse.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertInstanceOf(ExtensionConfigurationException.class, failure(events));
+        assertTrue(failure(events).getMessage().startsWith("prompts/from-git.txt was read for only one of the two versions"),
+                failure(events).getMessage());
+        assertEquals(0, FromGit.CALLS.get());
+    }
+
+    private static final String NO_FILE_READ = "@Candidate method current() read no file through "
+            + "PromptUnderTest.fromResource while it ran, so at HEAD it's the same version and there's nothing to compare. "
+            + "Read its prompt inside the method, not into a field beforehand, or add a @Baseline";
+
+    // An explicit @Baseline says what to compare, so the ref isn't used, or even looked up.
+    @Test
+    void anExplicitBaselineIsComparedAsWritten(@TempDir Path repo) {
+        TwoMetrics.CALLS.set(0);
+
+        withRef("origin/missing", repo, TwoMetrics.class).assertStatistics(stats -> stats.started(2).succeeded(2));
+    }
+
+    private static final String FROM_GIT_PROMPT = "Answer, and repeat the order number.\n";
+
+    /**
+     * A repository whose prompts/from-git.txt is {@code committed} at HEAD (absent if null) and
+     * {@code now} in the working tree, which is also the test classpath's copy. Returns HEAD's
+     * short commit.
+     */
+    private static String repoWithPrompt(Path repo, String committed, String now) throws IOException {
+        git(repo, "init", "-q");
+        git(repo, "config", "core.autocrlf", "false");
+        Path prompt = repo.resolve("src/test/resources/prompts/from-git.txt");
+        Files.createDirectories(prompt.getParent());
+        if (committed != null) {
+            Files.writeString(prompt, committed);
+        } else {
+            Files.writeString(repo.resolve("README.md"), "A repository without the prompt.\n");
+        }
+        git(repo, "add", "-A");
+        git(repo, "commit", "-q", "-m", "base");
+        Files.writeString(prompt, now);
+        return git(repo, "rev-parse", "--short=7", "HEAD").trim();
+    }
+
+    private static String git(Path dir, String... args) throws IOException {
+        List<String> command = new java.util.ArrayList<>(List.of("git", "-c", "user.name=verdict4j",
+                "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"));
+        command.addAll(List.of(args));
+        Process process = new ProcessBuilder(command).directory(dir.toFile()).redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        try {
+            assertEquals(0, process.waitFor(), String.join(" ", args) + ": " + output);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException(e);
+        }
+        return output;
+    }
+
+    private static Events withRef(String ref, Path repo, Class<?> fixture) {
+        return EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", "")
+                .configurationParameter("verdict4j.baseline.ref", ref)
+                .configurationParameter("verdict4j.baseline.dir", repo.toString())
+                .selectors(selectClass(fixture)).execute().testEvents();
+    }
+
+    private static String abortReason(Events events) {
+        return events.aborted().stream()
+                .map(event -> event.getRequiredPayload(TestExecutionResult.class))
+                .findFirst().orElseThrow()
+                .getThrowable().orElseThrow().getMessage();
+    }
+
     private static Events withCache(String cache, Path dir, Class<?> fixture) {
         EngineTestKit.Builder engine = EngineTestKit.engine("junit-jupiter").configurationParameter("verdict4j.report.file", "");
         if (cache != null) {
@@ -612,6 +775,68 @@ class VerdictExtensionTest {
         @Cases(value = "cases/orders.jsonl", runs = 2)
         void b_staysShort(Case c, PromptUnderTest reply) {
             reply.run(c.input());
+        }
+    }
+
+    static class FromGit {
+        static final AtomicInteger CALLS = new AtomicInteger();
+        static final Model MODEL = request -> {
+            CALLS.incrementAndGet();
+            return ModelResponse.of(request.systemPrompt().contains("repeat")
+                    ? "Order " + request.userMessage().replaceAll("\\D", "") + " ships today." : "It ships today.");
+        };
+
+        @Candidate
+        static PromptUnderTest current() {
+            return PromptUnderTest.fromResource("prompts/from-git.txt", MODEL);
+        }
+
+        @Cases("cases/orders.jsonl")
+        void repeatsTheOrderNumber(Case c, PromptUnderTest reply) {
+            check(reply.run(c.input())).contains(c.expected("orderNumber"));
+        }
+    }
+
+    static class PromptInAField {
+        static final PromptUnderTest CURRENT = PromptUnderTest.fromResource("prompts/from-git.txt", FromGit.MODEL);
+
+        @Candidate
+        static PromptUnderTest current() {
+            return CURRENT;
+        }
+
+        @Cases("cases/orders.jsonl")
+        void repeatsTheOrderNumber(Case c, PromptUnderTest reply) {
+            check(reply.run(c.input())).contains(c.expected("orderNumber"));
+        }
+    }
+
+    static class PromptLoadedOnFirstUse {
+        // Initialized the first time current() touches it, which is while the candidate is built.
+        static final class Holder {
+            static final PromptUnderTest PROMPT = PromptUnderTest.fromResource("prompts/from-git.txt", FromGit.MODEL);
+        }
+
+        @Candidate
+        static PromptUnderTest current() {
+            return Holder.PROMPT;
+        }
+
+        @Cases("cases/orders.jsonl")
+        void repeatsTheOrderNumber(Case c, PromptUnderTest reply) {
+            check(reply.run(c.input())).contains(c.expected("orderNumber"));
+        }
+    }
+
+    static class InlineCandidate {
+        @Candidate
+        static PromptUnderTest current() {
+            return PromptUnderTest.of("Answer.", request -> ModelResponse.of("It ships today."));
+        }
+
+        @Cases("cases/orders.jsonl")
+        void repeatsTheOrderNumber(Case c, PromptUnderTest reply) {
+            check(reply.run(c.input())).contains(c.expected("orderNumber"));
         }
     }
 
