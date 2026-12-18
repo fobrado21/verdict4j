@@ -5,6 +5,7 @@ import io.github.fobrado21.verdict4j.CaseFile;
 import io.github.fobrado21.verdict4j.Experiment;
 import io.github.fobrado21.verdict4j.ExperimentResult;
 import io.github.fobrado21.verdict4j.GitBaseline;
+import io.github.fobrado21.verdict4j.PairedBootstrap;
 import io.github.fobrado21.verdict4j.ResponseCache;
 import io.github.fobrado21.verdict4j.RunFailedException;
 import io.github.fobrado21.verdict4j.Verdict;
@@ -71,6 +72,12 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
     /** JUnit configuration parameter: resource directories, comma-separated, relative to that directory. */
     static final String RESOURCE_DIRS = "verdict4j.resource.dirs";
 
+    /**
+     * JUnit configuration parameter: the level of every comparison's interval, 0.95 by default. A
+     * higher one, such as 0.99, raises fewer false alarms and catches fewer real changes.
+     */
+    static final String LEVEL = "verdict4j.level";
+
     /** JUnit configuration parameter: the directory of a "disk" cache. */
     static final String CACHE_DIR = "verdict4j.cache.dir";
     static final String DEFAULT_CACHE_DIR = ".verdict4j/cache";
@@ -133,6 +140,7 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
                 candidate = versions.candidate();
             }
             List<Case> cases = cases(testClass, settings.get().value());
+            PairedBootstrap bootstrap = bootstrap(context);
 
             Experiment experiment;
             try {
@@ -144,6 +152,9 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
                 }
             } catch (IllegalArgumentException e) {
                 throw new ExtensionConfigurationException(settings.get().value() + ": " + e.getMessage(), e);
+            }
+            if (bootstrap != null) {
+                experiment = experiment.withBootstrap(bootstrap);
             }
             ExperimentResult result;
             try {
@@ -256,6 +267,21 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
             default:
                 throw new ExtensionConfigurationException(
                         CACHE + " must be \"memory\", \"disk\" or \"off\", got \"" + setting + "\"");
+        }
+    }
+
+    // One level for the whole run, so a build that fails on "worse" can ask for stronger evidence
+    // when it has many comparisons: each one can raise a false alarm.
+    private static PairedBootstrap bootstrap(ExtensionContext context) {
+        Optional<String> setting = context.getConfigurationParameter(LEVEL).map(String::trim);
+        if (setting.isEmpty() || setting.get().isEmpty()) {
+            return null;
+        }
+        try {
+            return new PairedBootstrap().withLevel(Double.parseDouble(setting.get()));
+        } catch (IllegalArgumentException e) {
+            throw new ExtensionConfigurationException(LEVEL + " must be a number between 0 and 1, such as 0.99; got \""
+                    + setting.get() + "\"", e);
         }
     }
 

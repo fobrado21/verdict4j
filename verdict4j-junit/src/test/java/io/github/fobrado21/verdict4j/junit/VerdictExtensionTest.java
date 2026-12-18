@@ -441,6 +441,34 @@ class VerdictExtensionTest {
                 .execute().testEvents().assertStatistics(stats -> stats.started(1).succeeded(1));
     }
 
+    // A build that fails on "worse" with many comparisons can ask for stronger evidence from each.
+    @Test
+    void aRunWideLevelSetsEveryInterval(@TempDir Path dir) throws IOException {
+        Events events = EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", "")
+                .configurationParameter("verdict4j.results.dir", dir.toString())
+                .configurationParameter("verdict4j.level", " 0.99 ")
+                .selectors(selectClass(BetterCandidate.class)).execute().testEvents();
+
+        events.assertStatistics(stats -> stats.started(1).succeeded(1));
+        assertTrue(report(events).contains(" points, 99% interval "), report(events));
+        assertEquals(0.99, Results.read(dir).get(0).comparison().interval().level());
+    }
+
+    @Test
+    void aLevelThatIsntAShareIsAConfigurationError() {
+        Events events = EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", "")
+                .configurationParameter("verdict4j.results.dir", "")
+                .configurationParameter("verdict4j.level", "99")
+                .selectors(selectClass(BetterCandidate.class)).execute().testEvents();
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertInstanceOf(ExtensionConfigurationException.class, failure(events));
+        assertEquals("verdict4j.level must be a number between 0 and 1, such as 0.99; got \"99\"",
+                failure(events).getMessage());
+    }
+
     @Test
     void resultsGoToTargetByDefaultAndAnEmptySettingTurnsThemOff() {
         assertEquals(Optional.of(Path.of("target/verdict4j/results")), VerdictExtension.resultsDir(Optional.empty()));
