@@ -4,6 +4,7 @@ import static io.github.fobrado21.verdict4j.Checks.check;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
@@ -15,6 +16,7 @@ import io.github.fobrado21.verdict4j.PromptUnderTest;
 import io.github.fobrado21.verdict4j.RunFailedException;
 import io.github.fobrado21.verdict4j.Verdict;
 import io.github.fobrado21.verdict4j.fake.FakeModel;
+import io.github.fobrado21.verdict4j.internal.Results;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -26,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer;
@@ -329,6 +332,120 @@ class VerdictExtensionTest {
                 .configurationParameter("verdict4j.report.file", aFile.resolve("report.md").toString())
                 .selectors(selectClass(SameVersions.class))
                 .execute().testEvents().assertStatistics(stats -> stats.started(1).succeeded(1));
+    }
+
+    // Every comparison leaves a results file for the Maven plugin, whatever became of it: a
+    // gathered report can't look clean while a test failed.
+    @Test
+    void everyComparisonLeavesAResultsFile(@TempDir Path dir) throws IOException {
+        EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", "")
+                .configurationParameter("verdict4j.results.dir", dir.toString())
+                .selectors(selectClass(BetterCandidate.class), selectClass(WorseCandidateFailsOnWorse.class),
+                        selectClass(ModelCallFails.class), selectClass(AssumptionInBody.class),
+                        selectClass(MissingCaseFile.class))
+                .execute().testEvents().assertStatistics(stats -> stats.started(5).succeeded(1).failed(3).aborted(1));
+
+        Map<String, Results.Entry> entries = Results.read(dir).stream()
+                .collect(Collectors.toMap(Results.Entry::simpleName, entry -> entry));
+        assertEquals(5, entries.size(), entries.keySet().toString());
+
+        Results.Entry better = entries.get("BetterCandidate");
+        assertEquals(Results.Outcome.COMPARED, better.outcome());
+        assertEquals(BetterCandidate.class.getName(), better.className());
+        assertEquals("answersWithTheOrderNumber", better.method());
+        assertEquals(Verdict.BETTER, better.verdict());
+        assertNull(better.baseline());
+
+        // A verdict the test fails on is still a verdict, not a comparison that stopped.
+        assertEquals(Verdict.WORSE, entries.get("WorseCandidateFailsOnWorse").verdict());
+
+        Results.Entry stopped = entries.get("ModelCallFails");
+        assertEquals(Results.Outcome.STOPPED, stopped.outcome());
+        assertTrue(stopped.reason().contains("connection reset"), stopped.reason());
+
+        Results.Entry skipped = entries.get("AssumptionInBody");
+        assertEquals(Results.Outcome.SKIPPED, skipped.outcome());
+        assertEquals("Assumption failed: no API key", skipped.reason());
+
+        Results.Entry misconfigured = entries.get("MissingCaseFile");
+        assertEquals(Results.Outcome.STOPPED, misconfigured.outcome());
+        assertTrue(misconfigured.reason().startsWith("case file cases/missing.jsonl isn't on the test classpath"),
+                misconfigured.reason());
+    }
+
+    @Test
+    void theRunsReportListsWhatStoppedOrWasSkipped(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("report.md");
+
+        EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", file.toString())
+                .configurationParameter("verdict4j.results.dir", "")
+                .selectors(selectClass(BetterCandidate.class), selectClass(ModelCallFails.class),
+                        selectClass(AssumptionInBody.class))
+                .execute().testEvents().assertStatistics(stats -> stats.started(3));
+
+        String report = Files.readString(file);
+        assertTrue(report.contains("\nStopped before a verdict:\n\n| Comparison | Why |\n|---|---|\n| `ModelCallFails."), report);
+        assertTrue(report.contains("\nSkipped:\n\n| Comparison | Why |\n|---|---|\n| `AssumptionInBody.needsAnApiKey` | `Assumption failed: no API key` |\n"),
+                report);
+        assertEquals(1, report.split("\n## ", -1).length - 1, report);
+    }
+
+    @Test
+    void aComparisonWithAGitBaselineNamesIt(@TempDir Path repo, @TempDir Path dir) throws IOException {
+        String head = repoWithPrompt(repo, "Answer.\n", FROM_GIT_PROMPT);
+
+        EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", "")
+                .configurationParameter("verdict4j.results.dir", dir.toString())
+                .configurationParameter("verdict4j.baseline.ref", "HEAD")
+                .configurationParameter("verdict4j.baseline.dir", repo.toString())
+                .selectors(selectClass(FromGit.class)).execute().testEvents()
+                .assertStatistics(stats -> stats.started(1).succeeded(1));
+
+        Results.Entry entry = Results.read(dir).get(0);
+        assertEquals(Results.Outcome.COMPARED, entry.outcome());
+        assertEquals("HEAD at " + head, entry.baseline());
+    }
+
+    @Test
+    void aSkippedComparisonSaysWhyInItsResultsFile(@TempDir Path repo, @TempDir Path dir) throws IOException {
+        String head = repoWithPrompt(repo, FROM_GIT_PROMPT, FROM_GIT_PROMPT);
+
+        EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", "")
+                .configurationParameter("verdict4j.results.dir", dir.toString())
+                .configurationParameter("verdict4j.baseline.ref", "HEAD")
+                .configurationParameter("verdict4j.baseline.dir", repo.toString())
+                .selectors(selectClass(FromGit.class)).execute().testEvents()
+                .assertStatistics(stats -> stats.started(1).aborted(1));
+
+        Results.Entry entry = Results.read(dir).get(0);
+        assertEquals(Results.Outcome.SKIPPED, entry.outcome());
+        assertEquals("unchanged since HEAD at " + head + " (prompts/from-git.txt), so there's nothing to compare",
+                entry.reason());
+        assertEquals("HEAD at " + head, entry.baseline());
+    }
+
+    // The results directory can be a file, or anything else that can't be written: a warning,
+    // never a failed test.
+    @Test
+    void aResultsFileThatCannotBeWrittenDoesNotFailTheTest(@TempDir Path dir) throws IOException {
+        Path aFile = Files.writeString(dir.resolve("a-file"), "not a folder");
+
+        EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", "")
+                .configurationParameter("verdict4j.results.dir", aFile.toString())
+                .selectors(selectClass(SameVersions.class))
+                .execute().testEvents().assertStatistics(stats -> stats.started(1).succeeded(1));
+    }
+
+    @Test
+    void resultsGoToTargetByDefaultAndAnEmptySettingTurnsThemOff() {
+        assertEquals(Optional.of(Path.of("target/verdict4j/results")), VerdictExtension.resultsDir(Optional.empty()));
+        assertEquals(Optional.of(Path.of("out/results")), VerdictExtension.resultsDir(Optional.of("out/results")));
+        assertEquals(Optional.empty(), VerdictExtension.resultsDir(Optional.of(" ")));
     }
 
     @Test
