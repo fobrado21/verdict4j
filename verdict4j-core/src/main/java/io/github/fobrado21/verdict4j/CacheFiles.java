@@ -168,7 +168,7 @@ final class CacheFiles {
         return fields.get(name) instanceof JsonNumber n ? n.text() : null;
     }
 
-    static String sha256(String text) {
+    private static String sha256(String text) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {

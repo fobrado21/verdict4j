@@ -4,15 +4,20 @@ import io.github.fobrado21.verdict4j.Comparison;
 import io.github.fobrado21.verdict4j.ExperimentResult;
 import io.github.fobrado21.verdict4j.Verdict;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Results files: one per comparison, written by the test JVM that ran it, so a build tool can gather
@@ -23,6 +28,8 @@ import java.util.Set;
  * itself here as it loads.
  */
 public final class Results {
+
+    private static final Pattern OURS = Pattern.compile(".+-[0-9a-f]{12}\\.json(\\..+\\.tmp)?");
 
     private static volatile Access access;
 
@@ -154,6 +161,30 @@ public final class Results {
             titles.put(entry, (shared ? entry.className() : entry.simpleName()) + "." + entry.method());
         }
         return titles;
+    }
+
+    /**
+     * The entry's file name: the test's simple name and method, then 12 hex digits of the SHA-256 of
+     * the full names, so two classes sharing a simple name, or names that differ only in case on a
+     * file system that ignores it, never share a file.
+     */
+    public static String fileName(Entry entry) {
+        byte[] digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256")
+                    .digest((entry.className() + "#" + entry.method()).getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("every JDK has SHA-256", e);
+        }
+        return entry.simpleName() + "." + entry.method() + "-" + HexFormat.of().formatHex(digest, 0, 6) + ".json";
+    }
+
+    /**
+     * Whether a file of that name in a results directory is one verdict4j wrote: a results file,
+     * or the temporary file of a write that didn't finish.
+     */
+    public static boolean written(String fileName) {
+        return OURS.matcher(fileName).matches();
     }
 
     /**

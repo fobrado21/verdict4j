@@ -118,8 +118,8 @@ class ResultFilesTest {
         Entry upper = new Entry("a.Orders", "Orders", "m", Outcome.SKIPPED, null, "why", false, 0, null, null);
         Entry lower = new Entry("a.orders", "orders", "m", Outcome.SKIPPED, null, "why", false, 0, null, null);
 
-        assertNotEquals(ResultFiles.fileName(upper).toLowerCase(Locale.ROOT),
-                ResultFiles.fileName(lower).toLowerCase(Locale.ROOT));
+        assertNotEquals(Results.fileName(upper).toLowerCase(Locale.ROOT),
+                Results.fileName(lower).toLowerCase(Locale.ROOT));
     }
 
     @Test

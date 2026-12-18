@@ -50,7 +50,7 @@ final class ResultFiles implements Results.Access {
     @Override
     public void write(Path directory, Entry entry) throws IOException {
         Files.createDirectories(directory);
-        AtomicFiles.write(directory.resolve(fileName(entry)), json(entry));
+        AtomicFiles.write(directory.resolve(Results.fileName(entry)), json(entry));
     }
 
     @Override
@@ -107,11 +107,6 @@ final class ResultFiles implements Results.Access {
             case SKIPPED -> "skipped: " + entry.reason();
             case STOPPED -> "stopped: " + entry.reason().lines().findFirst().orElse("");
         };
-    }
-
-    static String fileName(Entry entry) {
-        String hash = CacheFiles.sha256(entry.className() + "#" + entry.method()).substring(0, 12);
-        return entry.simpleName() + "." + entry.method() + "-" + hash + ".json";
     }
 
     static String json(Entry entry) {

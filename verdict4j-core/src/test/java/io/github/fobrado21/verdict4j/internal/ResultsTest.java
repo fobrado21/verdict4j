@@ -81,6 +81,20 @@ class ResultsTest {
                 () -> new Entry("a.X", "X", "m", Outcome.STOPPED, null, "why", false, 0, comparison, "section"));
     }
 
+    // The plugin clears only what this recognises, so it must know every name verdict4j writes and
+    // nothing else.
+    @Test
+    void knowsTheFilesVerdict4jWrites() {
+        assertEquals(true, Results.written(Results.fileName(BETTER)));
+        assertEquals(true, Results.written("Orders.better-0123456789ab.json"));
+        assertEquals(true, Results.written("Orders.better-0123456789ab.json.4417293.tmp"));
+        assertEquals(false, Results.written("notes.json"));
+        assertEquals(false, Results.written(".prepared"));
+        assertEquals(false, Results.written("Orders.better-0123456789AB.json"));
+        assertEquals(false, Results.written("Orders.better-0123456789ab.jsonx"));
+        assertEquals(false, Results.written("-0123456789ab.json"));
+    }
+
     @Test
     void registeringTwiceIsRefused() {
         Results.line(BETTER);

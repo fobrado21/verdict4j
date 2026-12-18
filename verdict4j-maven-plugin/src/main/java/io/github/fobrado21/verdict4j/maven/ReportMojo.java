@@ -1,0 +1,130 @@
+package io.github.fobrado21.verdict4j.maven;
+
+import io.github.fobrado21.verdict4j.Verdict;
+import io.github.fobrado21.verdict4j.internal.Results;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.apache.maven.plugin.AbstractMojo;
+import org.apache.maven.plugin.MojoExecutionException;
+import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugins.annotations.LifecyclePhase;
+import org.apache.maven.plugins.annotations.Mojo;
+import org.apache.maven.plugins.annotations.Parameter;
+
+/**
+ * Gathers the results files of every test JVM into one Markdown report, logs a line per
+ * comparison, and fails the build on the verdicts named in {@code failOn}. Runs after the tests;
+ * also on its own, as {@code mvn verdict4j:report}, after a build whose tests failed.
+ */
+@Mojo(name = "report", defaultPhase = LifecyclePhase.VERIFY, threadSafe = true)
+public class ReportMojo extends AbstractMojo {
+
+    /** Creates the goal; Maven sets its parameters. */
+    public ReportMojo() {}
+
+    @Parameter(defaultValue = "${project.basedir}", readonly = true, required = true)
+    File basedir;
+
+    /**
+     * Where the tests write their results files, relative to the project's directory: the JUnit
+     * extension's setting of the same name.
+     */
+    @Parameter(property = "verdict4j.results.dir", defaultValue = "${project.build.directory}/verdict4j/results")
+    String resultsDirectory;
+
+    /**
+     * Where the report goes, relative to the project's directory; empty for none. The default is
+     * where each test JVM writes its own, which this report, gathered from all of them, replaces.
+     */
+    @Parameter(property = "verdict4j.report.file", defaultValue = "${project.build.directory}/verdict4j/report.md")
+    String reportFile;
+
+    /**
+     * The verdicts that fail the build, comma-separated: {@code worse}, {@code cant_tell} or
+     * {@code better}. None by default: the verdicts are reported, not enforced. Once any is named, a
+     * comparison that stopped before a verdict fails the build too.
+     */
+    @Parameter(property = "verdict4j.failOn", defaultValue = "")
+    String failOn;
+
+    @Override
+    public void execute() throws MojoExecutionException, MojoFailureException {
+        Set<Verdict> failing = verdicts(failOn);
+        Path directory = ResultsDirectory.resolve(basedir, resultsDirectory);
+        List<Results.Entry> entries;
+        try {
+            entries = Results.read(directory);
+        } catch (IOException | IllegalStateException e) {
+            throw new MojoExecutionException(e.getMessage(), e);
+        }
+        if (!entries.isEmpty() && !ResultsDirectory.prepared(directory)) {
+            throw new MojoExecutionException("the results in " + directory + " weren't cleared when the build "
+                    + "started, so comparisons from an earlier build could be counted: add the prepare goal to the "
+                    + "execution, beside report");
+        }
+
+        Map<Results.Entry, String> titles = Results.titles(entries);
+        List<Results.Entry> sorted = entries.stream().sorted((a, b) -> titles.get(a).compareTo(titles.get(b))).toList();
+        if (sorted.isEmpty()) {
+            getLog().info("No comparison left a results file in " + directory);
+        }
+        for (Results.Entry entry : sorted) {
+            getLog().info(titles.get(entry) + ": " + Results.line(entry));
+        }
+
+        Path report = null;
+        if (reportFile != null && !reportFile.isBlank()) {
+            Path path = Path.of(reportFile.trim());
+            report = path.isAbsolute() ? path : basedir.toPath().resolve(path);
+            try {
+                Path folder = report.toAbsolutePath().getParent();
+                if (folder != null) {
+                    Files.createDirectories(folder);
+                }
+                Files.writeString(report, Results.render(sorted), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                throw new MojoExecutionException("couldn't write the report to " + report + ": " + e, e);
+            }
+            getLog().info("Report written to " + report);
+        }
+
+        List<Results.Entry> failed = Results.failing(sorted, failing);
+        if (!failed.isEmpty()) {
+            String list = failed.stream().map(entry -> "  " + titles.get(entry) + ": " + Results.line(entry))
+                    .collect(Collectors.joining("\n"));
+            throw new MojoFailureException((failed.size() == 1 ? "1 comparison fails" : failed.size() + " comparisons fail")
+                    + " this build (failOn " + failOn.trim() + "):\n" + list
+                    + (report == null ? "" : "\nThe report: " + report));
+        }
+    }
+
+    /** The verdicts in {@code setting}, by name, in any case: {@code worse}, {@code cant_tell}, {@code better}. */
+    static Set<Verdict> verdicts(String setting) throws MojoExecutionException {
+        Set<Verdict> verdicts = EnumSet.noneOf(Verdict.class);
+        if (setting == null) {
+            return verdicts;
+        }
+        for (String name : setting.split(",")) {
+            String trimmed = name.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            try {
+                verdicts.add(Verdict.valueOf(trimmed.toUpperCase(Locale.ROOT)));
+            } catch (IllegalArgumentException e) {
+                throw new MojoExecutionException("failOn takes worse, cant_tell or better, comma-separated; got \""
+                        + trimmed + "\"");
+            }
+        }
+        return verdicts;
+    }
+}

@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>io.github.fobrado21</groupId>
+    <artifactId>verdict4j-parent</artifactId>
+    <version>0.3.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>verdict4j-maven-plugin</artifactId>
+  <packaging>maven-plugin</packaging>
+  <name>verdict4j Maven plugin</name>
+  <description>Gathers every test JVM's verdict4j comparisons into one report, and fails the build on the verdicts you choose.</description>
+
+  <!-- The oldest Maven this plugin runs on: Maven's own plugins support 3.9.0 and later, and 3.8 is
+       past its end of life. Compiled against that API, so nothing newer can creep in. -->
+  <prerequisites>
+    <maven>3.9.0</maven>
+  </prerequisites>
+
+  <properties>
+    <maven.api.version>3.9.0</maven.api.version>
+    <!-- Its contract is its goals and their parameters, not its Java classes, which only Maven calls. -->
+    <japicmp.skip>true</japicmp.skip>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>io.github.fobrado21</groupId>
+      <artifactId>verdict4j-core</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.maven</groupId>
+      <artifactId>maven-plugin-api</artifactId>
+      <version>${maven.api.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.maven.plugin-tools</groupId>
+      <artifactId>maven-plugin-annotations</artifactId>
+      <version>3.16.0</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-plugin-plugin</artifactId>
+        <configuration>
+          <goalPrefix>verdict4j</goalPrefix>
+        </configuration>
+      </plugin>
+      <!-- Real Maven builds of small projects that use the plugin, in src/it: several test JVMs,
+           the gate, results left by an earlier build. Each runs against a repository in target that
+           holds this build's artifacts, and falls back to your own for everything else. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-invoker-plugin</artifactId>
+        <configuration>
+          <cloneProjectsTo>${project.build.directory}/it</cloneProjectsTo>
+          <localRepositoryPath>${project.build.directory}/local-repo</localRepositoryPath>
+          <settingsFile>src/it/settings.xml</settingsFile>
+          <extraArtifacts>
+            <extraArtifact>io.github.fobrado21:verdict4j-junit:${project.version}</extraArtifact>
+            <extraArtifact>io.github.fobrado21:verdict4j-fake:${project.version}</extraArtifact>
+          </extraArtifacts>
+          <preBuildHookScript>setup</preBuildHookScript>
+          <postBuildHookScript>verify</postBuildHookScript>
+          <goals>
+            <goal>verify</goal>
+          </goals>
+          <showErrors>true</showErrors>
+        </configuration>
+        <executions>
+          <execution>
+            <id>integration-test</id>
+            <goals>
+              <goal>install</goal>
+              <goal>run</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>
