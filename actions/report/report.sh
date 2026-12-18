@@ -23,13 +23,14 @@ else
 fi
 
 # Where the plugin cleared the results when the build started, but its report goal didn't run after
-# the last of them, because the build stopped at a failed test: run that goal now.
+# the last of them, because the build stopped at a failed test: run that goal now. Told by the
+# summary, which only that goal writes; a test JVM writes report.md itself.
 find . -path '*/target/verdict4j/results/.prepared' -not -path '*/node_modules/*' | sort > "$work/prepared"
 while IFS= read -r prepared; do
   results=$(dirname "$prepared")
   module=${results%/target/verdict4j/results}
-  report="$module/target/verdict4j/report.md"
-  if [ ! -f "$report" ] || [ -n "$(find "$results" -name '*.json' -newer "$report" -print -quit)" ]; then
+  summary="$module/target/verdict4j/summary.md"
+  if [ ! -f "$summary" ] || [ -n "$(find "$results" \( -name '*.json' -o -name .prepared \) -newer "$summary" -print -quit)" ]; then
     echo "::group::verdict4j:report in $module, which the build didn't reach"
     "${maven[@]}" -B -N -f "$module/pom.xml" verdict4j:report < /dev/null \
       || echo "The report goal ended with an error; its report, if written, is used."
@@ -74,16 +75,23 @@ else
 fi
 cat "$work/full.md" >> "$step_summary"
 
+# What became of the comment, as the step's output: posted, updated, none or refused.
+outcome() {
+  echo "comment=$1" >> "${GITHUB_OUTPUT:-/dev/null}"
+}
 if [ "${VERDICT4J_COMMENT:-true}" != true ]; then
+  outcome none
   exit 0
 fi
 pr=${VERDICT4J_PR:-}
 if [ -z "$pr" ]; then
   echo "This run isn't for a pull request, so the report is in the job summary only."
+  outcome none
   exit 0
 fi
 if ! command -v gh > /dev/null; then
   echo "::notice title=verdict4j::The GitHub CLI (gh) isn't on this runner, so there's no comment; the report is in the job summary."
+  outcome none
   exit 0
 fi
 export GH_HOST="${GITHUB_SERVER_URL#*://}"
@@ -123,19 +131,27 @@ fi
 # the notice below must start its line to count.
 couldnt() {
   echo "::notice title=verdict4j::Couldn't comment on the pull request ($(tr '\n' ' ' < "$work/err")). A pull request from a fork can't, and otherwise the job needs permissions: pull-requests: write. The report is in the job summary."
+  outcome refused
   exit 0
 }
+# Ours: the marker, by a bot (the workflow's own token) or by the token's own user (a personal one,
+# which can read its login; the workflow's token can't). Never a person's comment that quotes it.
+login=$(gh api user --jq .login 2> /dev/null) || login=
 existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$pr/comments" \
-  --jq ".[] | select(.user.type == \"Bot\" and (.body | startswith(\"$marker\"))) | .id" 2> "$work/err") || couldnt
+  --jq ".[] | select((.user.type == \"Bot\" or .user.login == \"$login\") and (.body | startswith(\"$marker\"))) | .id" \
+  2> "$work/err") || couldnt
 existing=$(printf '%s\n' "$existing" | head -n 1)
 if [ -n "$existing" ]; then
   gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -F "body=@$work/body.md" > "$work/out" 2> "$work/err" \
     || couldnt
   echo "Updated the comment: ${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/pull/$pr#issuecomment-$existing"
+  outcome updated
 elif [ "$ran" -gt 0 ]; then
   gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -F "body=@$work/body.md" --jq .html_url > "$work/out" 2> "$work/err" \
     || couldnt
   echo "Commented: $(cat "$work/out")"
+  outcome posted
 else
   echo "Nothing was compared and there's no earlier comment, so there's no comment."
+  outcome none
 fi

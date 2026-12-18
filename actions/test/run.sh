@@ -48,7 +48,10 @@ g clone -q --depth 1 --no-checkout "file://$t/origin" "$t/work" 2> /dev/null
 g -C "$t/work" fetch -q --depth 1 origin "+$merge:refs/remotes/pull/1/merge"
 g -C "$t/work" checkout -q --detach "$merge"
 
-out=$(cd "$t/work" && GITHUB_OUTPUT="$t/output" GITHUB_SHA=$merge VERDICT4J_BASE=main bash "$actions/baseline/baseline.sh")
+pr() {
+  GITHUB_REF=refs/pull/1/merge GITHUB_BASE_REF=main GITHUB_SHA=$merge "$@"
+}
+out=$(cd "$t/work" && GITHUB_OUTPUT="$t/output" VERDICT4J_BASE=main pr bash "$actions/baseline/baseline.sh")
 contains "$t/output" "ref=origin/main"
 equals "$(g -C "$t/work" rev-parse origin/main)" "$base1" "origin/main after the merge commit"
 equals "$(g -C "$t/work" merge-base HEAD origin/main)" "$base1" "the merge base, which verdict4j takes the files from"
@@ -58,6 +61,17 @@ equals "$(g -C "$t/work" show origin/main:prompt.txt)" "Answer." "the prompt at 
 out=$(cd "$t/work" && GITHUB_OUTPUT="$t/output2" GITHUB_SHA=0000 VERDICT4J_BASE=main bash "$actions/baseline/baseline.sh")
 equals "$(g -C "$t/work" rev-parse origin/main)" "$base2" "origin/main when HEAD isn't the merge commit"
 [[ "$out" == *"::warning title=verdict4j::HEAD isn't the pull request's merge commit"* ]] || fail "no warning: $out"
+
+# A pushed branch whose tip merged another in has two parents too, but the first is the branch's
+# own previous commit: never the baseline.
+(cd "$t/work" && GITHUB_OUTPUT="$t/output2" GITHUB_REF=refs/heads/feature GITHUB_SHA=$merge VERDICT4J_BASE=main \
+  bash "$actions/baseline/baseline.sh" > /dev/null)
+equals "$(g -C "$t/work" rev-parse origin/main)" "$base2" "origin/main on a push of a merge commit"
+
+# A base other than the pull request's: that branch as it is now.
+(cd "$t/work" && GITHUB_OUTPUT="$t/output2" VERDICT4J_BASE=main GITHUB_BASE_REF=release GITHUB_REF=refs/pull/1/merge \
+  GITHUB_SHA=$merge bash "$actions/baseline/baseline.sh" > /dev/null)
+equals "$(g -C "$t/work" rev-parse origin/main)" "$base2" "origin/main when it isn't the pull request's base"
 
 out=$(cd "$t/work" && GITHUB_OUTPUT="$t/output3" VERDICT4J_BASE= bash "$actions/baseline/baseline.sh")
 equals "$(cat "$t/output3")" "ref=" "the ref when not a pull request"
@@ -85,6 +99,9 @@ if [ -f "$FAKE_GH/fail" ]; then
   exit 1
 fi
 case "$*" in
+  "api user --jq .login")
+    # The workflow's token can't read its user; a personal one can.
+    if [ -f "$FAKE_GH/login" ]; then cat "$FAKE_GH/login"; else exit 1; fi ;;
   *--paginate*) cat "$FAKE_GH/existing" 2> /dev/null || true ;;
   *PATCH*) ;;
   *) echo "https://github.com/o/r/pull/7#issuecomment-99" ;;
@@ -109,7 +126,7 @@ chmod +x "$t/bin/gh" "$t/bin/mvn"
 module() {
   local dir="$t/project/$1"
   mkdir -p "$dir/target/verdict4j/results"
-  touch "$dir/target/verdict4j/results/.prepared"
+  touch -d '2026-01-01 00:00:00' "$dir/target/verdict4j/results/.prepared"
   printf '{\n  "format": 1,\n  "outcome": "%s"\n}\n' "$2" > "$dir/target/verdict4j/results/T.m-0123456789ab.json"
   touch -d '2026-01-01 00:00:00' "$dir/target/verdict4j/results/T.m-0123456789ab.json"
   printf '# verdict4j report\n\nREPORT %s\n' "$1" > "$dir/target/verdict4j/report.md"
@@ -117,7 +134,8 @@ module() {
 }
 report() {
   : > "$t/summary.md"
-  (cd "$t/project" && PATH="$t/bin:$PATH" FAKE_GH="$t/gh" GITHUB_STEP_SUMMARY="$t/summary.md" \
+  : > "$t/output"
+  (cd "$t/project" && PATH="$t/bin:$PATH" FAKE_GH="$t/gh" GITHUB_STEP_SUMMARY="$t/summary.md" GITHUB_OUTPUT="$t/output" \
     GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=5 GITHUB_SERVER_URL=https://github.com VERDICT4J_MAVEN=mvn \
     VERDICT4J_PR=${PR-7} VERDICT4J_HEAD_SHA=abcdef1234 VERDICT4J_COMMENT=${COMMENT:-true} \
     VERDICT4J_KEY=${KEY:-verdict4j} bash "$actions/report/report.sh") > "$t/log" 2>&1
@@ -143,6 +161,7 @@ lacks "$t/gh/body.md" "REPORT app"
 contains "$t/gh/calls" "gh api repos/o/r/issues/7/comments -F body=@"
 lacks "$t/gh/calls" "PATCH"
 [ ! -f "$t/gh/maven" ] || fail "Maven ran though the report was up to date"
+contains "$t/output" "comment=posted"
 
 # An earlier comment of ours: updated in place.
 reset
@@ -151,9 +170,14 @@ printf '41\n' > "$t/gh/existing"
 report
 contains "$t/gh/calls" "gh api -X PATCH repos/o/r/issues/comments/41 -F body=@"
 lacks "$t/gh/calls" "gh api repos/o/r/issues/7/comments -F"
+contains "$t/output" "comment=updated"
 
-# The search looks for this key's marker among comments by a bot.
-contains "$t/gh/calls" 'select(.user.type == "Bot" and (.body | startswith("<!-- verdict4j:verdict4j -->")))'
+# The search looks for this key's marker among comments by a bot, or by the token's own user when
+# it can say who that is (a personal token).
+contains "$t/gh/calls" 'select((.user.type == "Bot" or .user.login == "") and (.body | startswith("<!-- verdict4j:verdict4j -->")))'
+printf 'someone\n' > "$t/gh/login"
+report
+contains "$t/gh/calls" '.user.login == "someone"'
 
 # Everything skipped: no new comment, so a pull request that touches no prompt gets none...
 reset
@@ -161,6 +185,7 @@ module app skipped
 report
 lacks "$t/gh/calls" "-F body=@"
 contains "$t/log" "Nothing was compared and there's no earlier comment"
+contains "$t/output" "comment=none"
 
 # ...but an earlier comment is updated, so its verdicts don't outlive the change they were about.
 printf '41\n' > "$t/gh/existing"
@@ -180,6 +205,7 @@ touch "$t/gh/fail"
 report
 grep -q "^::notice title=verdict4j::Couldn't comment on the pull request (gh: Resource not accessible by integration (HTTP 403)" "$t/log" \
   || fail "no notice at the start of a line: $(cat "$t/log")"
+contains "$t/output" "comment=refused"
 contains "$t/summary.md" "REPORT app"
 
 # Not a pull request, or comments off: the job summary only.
@@ -191,15 +217,23 @@ contains "$t/summary.md" "REPORT app"
 COMMENT=false report
 [ ! -f "$t/gh/calls" ] || fail "gh ran with comments off"
 
-# The build stopped at a failed test, after the last results file: the report goal runs.
+# The build stopped at a failed test, so the plugin wrote no summary; only the test JVM's own
+# report is there: the report goal runs.
 reset
 module app compared
-touch -d '2026-01-01 00:00:00' "$t/project/app/target/verdict4j/report.md"
-touch "$t/project/app/target/verdict4j/results/T.m-0123456789ab.json"
+rm "$t/project/app/target/verdict4j/summary.md"
 report
 contains "$t/gh/maven" "mvn -B -N -f ./app/pom.xml verdict4j:report"
 contains "$t/summary.md" "REGENERATED ./app"
 contains "$t/gh/body.md" "SUMMARY REGENERATED ./app"
+
+# A summary older than a results file, or than the marker of the build's start, is an earlier
+# build's: the goal runs too.
+reset
+module app compared
+touch -d '2025-01-01 00:00:00' "$t/project/app/target/verdict4j/summary.md"
+report
+contains "$t/gh/maven" "mvn -B -N -f ./app/pom.xml verdict4j:report"
 
 # Several modules: each named, in path order.
 reset

@@ -54,11 +54,18 @@ jobs:
           file=$(ls target/verdict4j/results/ReplyTest.*.json)
           cat "$file"
           grep -qF "\"baseline\": \"origin/$BASE at $first\"" "$file"
-      - uses: ./actions/report
+      - id: comment
+        uses: ./actions/report
         if: always()
         with:
           working-directory: .github/action-test
-          maven: ../../mvnw
+          maven: ../../mvnw -Dverdict4j.version=${{ env.VERDICT4J_VERSION }}
+      - name: Check the comment was posted or updated
+        env:
+          COMMENT: ${{ steps.comment.outputs.comment }}
+        run: |
+          echo "comment: $COMMENT"
+          [ "$COMMENT" = posted ] || [ "$COMMENT" = updated ]
       - name: Compare, with the prompt edited
         working-directory: .github/action-test
         run: |
@@ -70,8 +77,31 @@ jobs:
         if: always()
         with:
           working-directory: .github/action-test
-          maven: ../../mvnw
+          maven: ../../mvnw -Dverdict4j.version=${{ env.VERDICT4J_VERSION }}
           comment: false
+      # A build that stops at the tests never reaches the plugin's report goal: the report action
+      # runs it, so the comparisons that stopped are still reported. A level that isn't one stops
+      # every comparison that gets as far as running.
+      - name: Compare, with a build that fails at the tests
+        working-directory: .github/action-test
+        run: |
+          if ../../mvnw -B -ntp verify -Dverdict4j.version="$VERDICT4J_VERSION" -Dverdict4j.baseline.ref=HEAD -Dverdict4j.level=2; then
+            echo "::error::the build should have failed"
+            exit 1
+          fi
+          [ ! -f target/verdict4j/summary.md ] || [ target/verdict4j/summary.md -ot target/verdict4j/results/.prepared ]
+      - uses: ./actions/report
+        with:
+          working-directory: .github/action-test
+          maven: ../../mvnw -Dverdict4j.version=${{ env.VERDICT4J_VERSION }}
+          comment: false
+      - name: Check the report goal ran and listed what stopped
+        working-directory: .github/action-test
+        run: |
+          cat target/verdict4j/summary.md
+          grep -q 'Stopped before a verdict:' target/verdict4j/summary.md
+          grep -q '| `ModelSwitchTest.repeatsTheOrderNumber` | `verdict4j.level must be a number between 0 and 1' target/verdict4j/summary.md
+          grep -q '| `ReplyTest.repeatsTheOrderNumber` | `verdict4j.level must be a number between 0 and 1' target/verdict4j/summary.md
 
   # A fork's pull request, or a workflow without pull-requests: write, gets a read-only token: the
   # action must say it couldn't comment and leave the job green.
@@ -85,7 +115,14 @@ jobs:
           printf '# verdict4j report\n\nA stand-in report.\n' > module/target/verdict4j/report.md
           printf 'A stand-in summary.\n' > module/target/verdict4j/summary.md
           printf '{\n  "outcome": "compared"\n}\n' > module/target/verdict4j/results/T.m-0123456789ab.json
-      - uses: ./actions/report
+      - id: report
+        uses: ./actions/report
         with:
           working-directory: module
           key: read-only
+      - name: Check it said it couldn't comment
+        env:
+          COMMENT: ${{ steps.report.outputs.comment }}
+        run: |
+          echo "comment: $COMMENT"
+          [ "$COMMENT" = refused ]

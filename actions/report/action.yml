@@ -9,7 +9,7 @@ inputs:
   maven:
     description: >-
       The Maven command, for the report goal when the build stopped before it: ./mvnw if the working
-      directory has one, else mvn.
+      directory has one, else mvn. Add what the build needs to read the POM, such as -P or -D flags.
     default: ''
   comment:
     description: Whether to comment on the pull request, true or false.
@@ -20,10 +20,15 @@ inputs:
   github-token:
     description: A token that may comment on pull requests.
     default: ${{ github.token }}
+outputs:
+  comment:
+    description: What became of the comment, posted, updated, none or refused.
+    value: ${{ steps.report.outputs.comment }}
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: report
+      shell: bash
       working-directory: ${{ inputs.working-directory }}
       # Inputs reach the script through the environment, never pasted into it.
       env:

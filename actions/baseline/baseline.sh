@@ -20,7 +20,19 @@ parents=$(git cat-file -p HEAD | sed -n 's/^parent //p')
 shallow=$(git rev-parse --is-shallow-repository)
 echo "HEAD is $head, with parents: $(printf '%s ' $parents)(the event names $base at ${VERDICT4J_BASE_SHA:-no commit})."
 
-if [ "$head" = "${GITHUB_SHA:-}" ] && [ "$(printf '%s\n' "$parents" | grep -c .)" = 2 ]; then
+# Only a pull request's own merge commit: a pushed branch whose tip merged main in has two parents
+# too, and its first is that branch's own previous commit.
+merge_commit=false
+case "${GITHUB_REF:-}" in
+  refs/pull/*/merge)
+    if [ "$head" = "${GITHUB_SHA:-}" ] && [ "$base" = "${GITHUB_BASE_REF:-}" ] \
+        && [ "$(printf '%s\n' "$parents" | grep -c .)" = 2 ]; then
+      merge_commit=true
+    fi
+    ;;
+esac
+
+if [ "$merge_commit" = true ]; then
   # The merge commit GitHub made for the pull request. Its first parent is the base branch as it
   # was then: the branch may have moved on since, and a prompt edited there after would count
   # as this pull request's change, reversed. Fetched two levels deep, so git can also find that

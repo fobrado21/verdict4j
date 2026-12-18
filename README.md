@@ -376,12 +376,12 @@ jobs:
 ```
 
 - `baseline` points `origin/<base branch>` at the base branch as the pull request's merge commit has it, not at its latest commit, which may have moved on since: an edit made there would count as yours, reversed. It works with the default checkout, one commit deep.
-- `report` puts every module's report in the job summary, and the verdicts, from the plugin's `summary.md`, in one comment, updated on each push. If the build stopped at a failed test, it runs `verdict4j:report` first, so the comparisons that finished are still there.
-- A pull request that changes no prompt gets no comment. An earlier comment is still updated, so its verdicts never outlive the change they were about.
+- `report` puts every module's report in the job summary, and the verdicts, from the plugin's `summary.md`, in one comment, updated on each push. If the build stopped at a failed test, it runs `verdict4j:report` first, so the comparisons that finished, and those that stopped, are still there; give it, in `maven:`, any `-P` or `-D` flags your build needs to read the POM.
+- A pull request on which nothing was compared or stopped (every comparison skipped, because no prompt changed and none has an explicit `@Baseline`) gets no comment. An earlier comment is still updated, so its verdicts never outlive the change they were about. The step's `comment` output says what happened: `posted`, `updated`, `none` or `refused`.
 - A pull request from a fork gets a token that can't comment and no secrets, so no API key. The report action says it couldn't comment, and the report is in the job summary; make real-model tests skip without a key (`assumeTrue`). Don't switch to `pull_request_target` to get around it: that runs the pull request's code with your secrets.
 - `pull-requests: write` is the only permission the comment needs.
 - Several jobs on one pull request, such as a matrix, each need their own `key:` on the report action, or they replace each other's comment.
-- The report action needs the GitHub CLI, which every GitHub-hosted runner has. The actions' version is verdict4j's release tag.
+- The report action needs the GitHub CLI, which every GitHub-hosted runner has. The actions are tested on Linux runners. Their version is verdict4j's release tag. With a personal token in `github-token`, the action finds its earlier comment by the token's user.
 
 ### Without JUnit
 
