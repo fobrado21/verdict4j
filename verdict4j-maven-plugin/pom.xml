@@ -50,6 +50,14 @@
       <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- For the integration tests, whose projects use it: this makes the reactor build it first, so
+         they never run on an older copy from the local repository. -->
+    <dependency>
+      <groupId>io.github.fobrado21</groupId>
+      <artifactId>verdict4j-junit</artifactId>
+      <version>${project.version}</version>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <build>
@@ -73,7 +81,6 @@
           <settingsFile>src/it/settings.xml</settingsFile>
           <extraArtifacts>
             <extraArtifact>io.github.fobrado21:verdict4j-junit:${project.version}</extraArtifact>
-            <extraArtifact>io.github.fobrado21:verdict4j-fake:${project.version}</extraArtifact>
           </extraArtifacts>
           <preBuildHookScript>setup</preBuildHookScript>
           <postBuildHookScript>verify</postBuildHookScript>

@@ -74,8 +74,16 @@ public class ReportMojo extends AbstractMojo {
 
         Map<Results.Entry, String> titles = Results.titles(entries);
         List<Results.Entry> sorted = entries.stream().sorted((a, b) -> titles.get(a).compareTo(titles.get(b))).toList();
-        if (sorted.isEmpty()) {
+        if (sorted.isEmpty() && failing.isEmpty()) {
             getLog().info("No comparison left a results file in " + directory);
+        } else if (sorted.isEmpty()) {
+            // Every comparison leaves a file, skipped or stopped ones too, so a gate that finds none
+            // is most likely looking where the tests didn't write. Not an error: a module can have
+            // no comparisons at all.
+            getLog().warn("No comparison left a results file in " + directory + ", so failOn has nothing to check. "
+                    + "If tests ran, they wrote elsewhere: set verdict4j.results.dir where both the tests and the "
+                    + "plugin read it (-D on the command line), and keep the tests' working directory and the build "
+                    + "directory at their defaults, or results files are turned off");
         }
         for (Results.Entry entry : sorted) {
             getLog().info(titles.get(entry) + ": " + Results.line(entry));

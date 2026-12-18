@@ -95,6 +95,21 @@ class ResultsTest {
         assertEquals(false, Results.written("-0123456789ab.json"));
     }
 
+    // A Kotlin test can name a method `is it "fast"? yes|no`, which Windows can't have in a file name.
+    @Test
+    void aFileNameHoldsOnlyCharactersEveryFileSystemTakes() {
+        Entry kotlin = new Entry("a.Orders", "Orders", "is it \"fast\"? yes|no *", Outcome.SKIPPED, null, "why", false,
+                0, null, null);
+        Entry plain = new Entry("a.Orders", "Orders", "is_it__fast___yes_no__", Outcome.SKIPPED, null, "why", false,
+                0, null, null);
+
+        String name = Results.fileName(kotlin);
+
+        assertEquals(true, name.matches("Orders\\.is_it__fast___yes_no__-[0-9a-f]{12}\\.json"), name);
+        assertEquals(false, name.equals(Results.fileName(plain)));
+        assertEquals(true, Results.written(name));
+    }
+
     @Test
     void registeringTwiceIsRefused() {
         Results.line(BETTER);

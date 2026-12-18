@@ -11,7 +11,8 @@ assert log.contains('Removed 1 results file of an earlier build')
 assert log.contains('BetterTest.answers: better: 0.0% -> 100.0% of runs passed')
 assert log.contains('WorseTest.answers: worse: 100.0% -> 0.0% of runs passed')
 
-// Each JVM rewrote its own report.md with only what it ran: there were several.
+// Each JVM rewrote its own report.md with only what it ran, so it misses some: there were several.
+// Not "exactly one": two JVMs writing it at once can leave a mix.
 def comparisonsInOwn = ['BetterTest', 'WorseTest', 'SkippedTest'].count { own.contains("`${it}.answers`") }
-assert comparisonsInOwn == 1 : "the last JVM's own report should hold one comparison, not ${comparisonsInOwn}"
+assert comparisonsInOwn < 3 : "one JVM's own report holds all ${comparisonsInOwn} comparisons: the tests didn't fork"
 return true

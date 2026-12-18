@@ -35,6 +35,7 @@ class GoalsTest {
     Path project;
 
     private final List<String> logged = new ArrayList<>();
+    private final List<String> warned = new ArrayList<>();
 
     static final class Orders {}
 
@@ -166,14 +167,25 @@ class GoalsTest {
     // -DskipTests, or no comparison at all: nothing to report, nothing to fail.
     @Test
     void reportSaysWhenNoComparisonRan() throws Exception {
+        report().execute();
+
+        assertEquals("No comparison left a results file in " + results(), logged.get(0));
+        assertEquals("# verdict4j report\n\nNo comparisons ran.\n",
+                Files.readString(project.resolve("target/verdict4j/report.md")));
+    }
+
+    // A gate with nothing to check is most likely looking where the tests didn't write: say so
+    // loudly, but don't fail, since a module may have no comparisons at all.
+    @Test
+    void aGateThatFindsNoResultsWarns() throws Exception {
         ReportMojo report = report();
         report.failOn = "worse";
 
         report.execute();
 
-        assertEquals("No comparison left a results file in " + results(), logged.get(0));
-        assertEquals("# verdict4j report\n\nNo comparisons ran.\n",
-                Files.readString(project.resolve("target/verdict4j/report.md")));
+        assertTrue(warned.get(0).startsWith("No comparison left a results file in " + results()
+                + ", so failOn has nothing to check. If tests ran, they wrote elsewhere: set verdict4j.results.dir"),
+                warned.toString());
     }
 
     @Test
@@ -240,6 +252,11 @@ class GoalsTest {
             @Override
             public void info(CharSequence content) {
                 logged.add(content.toString());
+            }
+
+            @Override
+            public void warn(CharSequence content) {
+                warned.add(content.toString());
             }
         };
     }

@@ -30,6 +30,7 @@ import java.util.regex.Pattern;
 public final class Results {
 
     private static final Pattern OURS = Pattern.compile(".+-[0-9a-f]{12}\\.json(\\..+\\.tmp)?");
+    private static final Pattern UNSAFE = Pattern.compile("[^A-Za-z0-9._$-]");
 
     private static volatile Access access;
 
@@ -166,7 +167,8 @@ public final class Results {
     /**
      * The entry's file name: the test's simple name and method, then 12 hex digits of the SHA-256 of
      * the full names, so two classes sharing a simple name, or names that differ only in case on a
-     * file system that ignores it, never share a file.
+     * file system that ignores it, never share a file. Characters a file name can't hold everywhere,
+     * as a Kotlin method name in backticks can, become underscores; the hash still tells them apart.
      */
     public static String fileName(Entry entry) {
         byte[] digest;
@@ -176,7 +178,8 @@ public final class Results {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("every JDK has SHA-256", e);
         }
-        return entry.simpleName() + "." + entry.method() + "-" + HexFormat.of().formatHex(digest, 0, 6) + ".json";
+        String readable = UNSAFE.matcher(entry.simpleName() + "." + entry.method()).replaceAll("_");
+        return readable + "-" + HexFormat.of().formatHex(digest, 0, 6) + ".json";
     }
 
     /**
