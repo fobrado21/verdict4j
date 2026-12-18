@@ -106,6 +106,7 @@ class GoalsTest {
         report().execute();
 
         assertEquals(Results.render(entries), Files.readString(project.resolve("target/verdict4j/report.md")));
+        assertEquals(Results.renderSummary(entries), Files.readString(project.resolve("target/verdict4j/summary.md")));
         assertEquals(List.of(
                 "Orders.same: can't tell yet: 100.0% -> 100.0% of runs passed, +0.0 points, 95% interval +0.0 to +0.0",
                 "Orders.skipped: skipped: unchanged since HEAD at 6f763d6 (prompts/a.txt)",
@@ -200,7 +201,7 @@ class GoalsTest {
     }
 
     @Test
-    void anEmptyReportFileTurnsTheReportOff() throws Exception {
+    void anEmptyFileSettingTurnsThatFileOff() throws Exception {
         prepare().execute();
         Results.write(results(), Results.compared(Orders.class, "better", better(), null));
         ReportMojo report = report();
@@ -209,6 +210,15 @@ class GoalsTest {
         report.execute();
 
         assertFalse(Files.exists(project.resolve("target/verdict4j/report.md")));
+        assertTrue(Files.exists(project.resolve("target/verdict4j/summary.md")));
+
+        report.reportFile = project.resolve("target/verdict4j/report.md").toString();
+        report.summaryFile = " ";
+        Files.delete(project.resolve("target/verdict4j/summary.md"));
+        report.execute();
+
+        assertTrue(Files.exists(project.resolve("target/verdict4j/report.md")));
+        assertFalse(Files.exists(project.resolve("target/verdict4j/summary.md")));
     }
 
     @Test
@@ -243,6 +253,7 @@ class GoalsTest {
         report.basedir = project.toFile();
         report.resultsDirectory = results().toString();
         report.reportFile = project.resolve("target/verdict4j/report.md").toString();
+        report.summaryFile = project.resolve("target/verdict4j/summary.md").toString();
         report.setLog(log());
         return report;
     }

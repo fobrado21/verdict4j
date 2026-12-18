@@ -49,6 +49,14 @@ public class ReportMojo extends AbstractMojo {
     String reportFile;
 
     /**
+     * Where the report's overview goes, relative to the project's directory; empty for none: the
+     * verdicts, what stopped or was skipped, and the git baselines, without a section per
+     * comparison. Short enough for a pull request comment, which the GitHub action posts from it.
+     */
+    @Parameter(property = "verdict4j.summary.file", defaultValue = "${project.build.directory}/verdict4j/summary.md")
+    String summaryFile;
+
+    /**
      * The verdicts that fail the build, comma-separated: {@code worse}, {@code cant_tell} or
      * {@code better}. None by default: the verdicts are reported, not enforced. Once any is named, a
      * comparison that stopped before a verdict fails the build too.
@@ -89,21 +97,11 @@ public class ReportMojo extends AbstractMojo {
             getLog().info(titles.get(entry) + ": " + Results.line(entry));
         }
 
-        Path report = null;
-        if (reportFile != null && !reportFile.isBlank()) {
-            Path path = Path.of(reportFile.trim());
-            report = path.isAbsolute() ? path : basedir.toPath().resolve(path);
-            try {
-                Path folder = report.toAbsolutePath().getParent();
-                if (folder != null) {
-                    Files.createDirectories(folder);
-                }
-                Files.writeString(report, Results.render(sorted), StandardCharsets.UTF_8);
-            } catch (IOException e) {
-                throw new MojoExecutionException("couldn't write the report to " + report + ": " + e, e);
-            }
+        Path report = write(reportFile, Results.render(sorted), "the report");
+        if (report != null) {
             getLog().info("Report written to " + report);
         }
+        write(summaryFile, Results.renderSummary(sorted), "the report's summary");
 
         List<Results.Entry> failed = Results.failing(sorted, failing);
         if (!failed.isEmpty()) {
@@ -113,6 +111,25 @@ public class ReportMojo extends AbstractMojo {
                     + " this build (failOn " + failOn.trim() + "):\n" + list
                     + (report == null ? "" : "\nThe report: " + report));
         }
+    }
+
+    /** Writes {@code text} to the file set, relative to the project's directory; none when it's empty. */
+    private Path write(String setting, String text, String what) throws MojoExecutionException {
+        if (setting == null || setting.isBlank()) {
+            return null;
+        }
+        Path path = Path.of(setting.trim());
+        Path file = path.isAbsolute() ? path : basedir.toPath().resolve(path);
+        try {
+            Path folder = file.toAbsolutePath().getParent();
+            if (folder != null) {
+                Files.createDirectories(folder);
+            }
+            Files.writeString(file, text, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new MojoExecutionException("couldn't write " + what + " to " + file + ": " + e, e);
+        }
+        return file;
     }
 
     /** The verdicts in {@code setting}, by name, in any case: {@code worse}, {@code cant_tell}, {@code better}. */

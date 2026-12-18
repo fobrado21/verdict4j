@@ -89,6 +89,8 @@ public final class Results {
 
         String render(Collection<Entry> entries);
 
+        String renderSummary(Collection<Entry> entries);
+
         String line(Entry entry);
     }
 
@@ -140,6 +142,14 @@ public final class Results {
     /** The Markdown report of these comparisons, sorted by title. */
     public static String render(Collection<Entry> entries) {
         return access().render(entries);
+    }
+
+    /**
+     * The report's overview: the verdicts, what stopped or was skipped, and where git baselines came
+     * from, without a title or a section per comparison. Short enough for a pull request comment.
+     */
+    public static String renderSummary(Collection<Entry> entries) {
+        return access().renderSummary(entries);
     }
 
     /** One line of plain text for a build log: the verdict and its numbers, or why there's none. */

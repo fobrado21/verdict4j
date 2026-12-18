@@ -324,7 +324,7 @@ The sample's three comparisons, run in two test JVMs:
 [INFO] Report written to /work/support-reply/target/verdict4j/report.md
 ```
 
-- `prepare` clears what earlier builds left when the build starts, so a test renamed since, or left out with `-Dtest`, isn't counted. `report` runs after the tests (`verify`): one `target/verdict4j/report.md` with every JVM's comparisons, including those that were skipped or stopped before a verdict, and a line for each in the log.
+- `prepare` clears what earlier builds left when the build starts, so a test renamed since, or left out with `-Dtest`, isn't counted. `report` runs after the tests (`verify`): one `target/verdict4j/report.md` with every JVM's comparisons, including those that were skipped or stopped before a verdict, and a line for each in the log. Beside it, `summary.md` has just the overview, short enough for a pull request comment.
 - `failOn` takes `worse`, `cant_tell` or `better`, comma-separated, also as `-Dverdict4j.failOn=worse`. The report is written first. Once it's set, a comparison that stopped (a failed model call, say) fails the build too. Without it, verdicts are reported, not enforced, as in JUnit.
 - Don't also put `failOn` on `@Cases` for the same purpose: a failed test stops Maven before `verify`, so the report goal doesn't run. `mvn verdict4j:report` afterwards still writes the report, from the results files.
 - The tests and the plugin must look in the same place. Both default to `target/verdict4j/results` under the module. If you move it, use `-Dverdict4j.results.dir=...`, which both read; a line in `junit-platform.properties` reaches only the tests. With `failOn` set and no results found, the plugin warns instead of passing quietly.
