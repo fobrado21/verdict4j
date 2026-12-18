@@ -1,5 +1,9 @@
 package io.github.fobrado21.verdict4j;
 
+import io.github.fobrado21.verdict4j.internal.Results;
+import io.github.fobrado21.verdict4j.internal.Results.Entry;
+import io.github.fobrado21.verdict4j.internal.Results.Outcome;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -37,38 +41,81 @@ public final class MarkdownReport {
      */
     public static String render(Map<String, ExperimentResult> results) {
         Objects.requireNonNull(results, "results");
+        List<Map.Entry<String, Entry>> titled = new ArrayList<>();
+        results.forEach((title, result) -> titled.add(Map.entry(title,
+                new Entry(title, title, "", Outcome.COMPARED, null, null, result.scored(), result.runs(),
+                        result.comparison(), section(result)))));
+        return compose(titled);
+    }
+
+    /** Entries from results files, possibly of several JVMs, sorted by title. */
+    static String renderEntries(Collection<Entry> entries) {
+        List<Map.Entry<String, Entry>> titled = new ArrayList<>(Results.titles(entries).entrySet().stream()
+                .map(e -> Map.entry(e.getValue(), e.getKey())).toList());
+        titled.sort(Map.Entry.comparingByKey());
+        return compose(titled);
+    }
+
+    // The overview table, then what stopped or was skipped, then a section per comparison. Entries
+    // read back from results files had their sections rendered in the JVM that ran them.
+    private static String compose(List<Map.Entry<String, Entry>> titled) {
         StringBuilder md = new StringBuilder("# verdict4j report\n\n");
-        if (results.isEmpty()) {
-            return md.append("No comparisons ran.\n").toString();
+        List<Map.Entry<String, Entry>> compared = titled.stream()
+                .filter(e -> e.getValue().outcome() == Outcome.COMPARED).toList();
+        if (compared.isEmpty()) {
+            md.append("No comparisons ran.\n");
+        } else {
+            md.append("| Comparison | Baseline | Candidate | Change | Interval | Verdict |\n");
+            md.append("|---|---:|---:|---:|---|---|\n");
+            for (Map.Entry<String, Entry> e : compared) {
+                Comparison comparison = e.getValue().comparison();
+                boolean scored = e.getValue().scored();
+                md.append("| ").append(cell(e.getKey()))
+                        .append(" | ").append(ExperimentResult.value(scored, comparison.baselineMean()))
+                        .append(" | ").append(ExperimentResult.value(scored, comparison.candidateMean()))
+                        .append(" | ").append(ExperimentResult.delta(scored, comparison.difference()))
+                        .append(" | ").append(interval(scored, comparison)).append(" (").append(level(comparison)).append(")")
+                        .append(" | ").append(marker(comparison.verdict())).append(' ')
+                        .append(ExperimentResult.words(comparison.verdict()))
+                        .append(" |\n");
+            }
+            md.append('\n').append(legend(compared.stream().map(e -> e.getValue().scored()).toList()))
+                    .append("A verdict needs the whole interval on one side of zero.\n");
         }
-        md.append("| Comparison | Baseline | Candidate | Change | Interval | Verdict |\n");
-        md.append("|---|---:|---:|---:|---|---|\n");
-        results.forEach((title, result) -> {
-            Comparison comparison = result.comparison();
-            md.append("| ").append(cell(title))
-                    .append(" | ").append(result.value(comparison.baselineMean()))
-                    .append(" | ").append(result.value(comparison.candidateMean()))
-                    .append(" | ").append(result.delta(comparison.difference()))
-                    .append(" | ").append(interval(result)).append(" (").append(level(comparison)).append(")")
-                    .append(" | ").append(marker(comparison.verdict())).append(' ')
-                    .append(ExperimentResult.words(comparison.verdict()))
-                    .append(" |\n");
-        });
-        md.append('\n').append(legend(results.values())).append("A verdict needs the whole interval on one side of zero.\n");
-        results.forEach((title, result) -> section(md, title, result));
+        reasons(md, titled, Outcome.STOPPED, "Stopped before a verdict");
+        reasons(md, titled, Outcome.SKIPPED, "Skipped");
+        for (Map.Entry<String, Entry> e : compared) {
+            md.append("\n## ").append(code(e.getKey())).append("\n\n");
+            if (e.getValue().baseline() != null) {
+                md.append("Baseline: the candidate with its files at ").append(code(e.getValue().baseline())).append(".\n\n");
+            }
+            md.append(e.getValue().section());
+        }
         return md.toString();
     }
 
-    private static void section(StringBuilder md, String title, ExperimentResult result) {
+    private static void reasons(StringBuilder md, List<Map.Entry<String, Entry>> titled, Outcome outcome, String heading) {
+        List<Map.Entry<String, Entry>> listed = titled.stream().filter(e -> e.getValue().outcome() == outcome).toList();
+        if (listed.isEmpty()) {
+            return;
+        }
+        md.append('\n').append(heading).append(":\n\n| Comparison | Why |\n|---|---|\n");
+        for (Map.Entry<String, Entry> e : listed) {
+            md.append("| ").append(cell(e.getKey())).append(" | ").append(cell(cap(e.getValue().reason()))).append(" |\n");
+        }
+    }
+
+    /** A comparison's section, without its heading: rendered where it ran, kept in its results file. */
+    static String section(ExperimentResult result) {
+        StringBuilder md = new StringBuilder();
         Comparison comparison = result.comparison();
         int runs = result.runs();
-        md.append("\n## ").append(code(title)).append("\n\n")
-                .append(marker(comparison.verdict())).append(" **").append(ExperimentResult.words(comparison.verdict()))
+        md.append(marker(comparison.verdict())).append(" **").append(ExperimentResult.words(comparison.verdict()))
                 .append("**: ").append(result.value(comparison.baselineMean())).append(" → ")
                 .append(result.value(comparison.candidateMean()))
                 .append(result.scored() ? " average score (" : " of runs passed (")
                 .append(result.delta(comparison.difference())).append(result.scored() ? ", " : " points, ")
-                .append(level(comparison)).append(" interval ").append(interval(result)).append("), on ")
+                .append(level(comparison)).append(" interval ").append(interval(result.scored(), comparison)).append("), on ")
                 .append(result.cases().size()).append(" cases with ").append(runs).append(runs == 1 ? " run" : " runs")
                 .append(" each.\n");
         measures(md, result);
@@ -99,6 +146,7 @@ public final class MarkdownReport {
                 .append(caseTableHeader(result));
         result.cases().forEach(c -> row(md, result, c));
         md.append("\n</details>\n");
+        return md.toString();
     }
 
     // Latency, tokens and cost per answer, with the summary's numbers and wording. All of it is our
@@ -137,9 +185,9 @@ public final class MarkdownReport {
     }
 
     // Says what the numbers in the overview are, for the kinds of comparison it holds.
-    private static String legend(Collection<ExperimentResult> results) {
-        boolean passRates = results.stream().anyMatch(result -> !result.scored());
-        boolean scores = results.stream().anyMatch(ExperimentResult::scored);
+    private static String legend(List<Boolean> scored) {
+        boolean passRates = scored.contains(false);
+        boolean scores = scored.contains(true);
         if (passRates && scores) {
             return "Pass rates are the share of runs that passed, and their changes are in percentage points. "
                     + "Scores are averages per run, and their changes are in the score's own units. ";
@@ -167,9 +215,9 @@ public final class MarkdownReport {
                 .append(" |\n");
     }
 
-    private static String interval(ExperimentResult result) {
-        ConfidenceInterval interval = result.comparison().interval();
-        return result.delta(interval.lower()) + " to " + result.delta(interval.upper());
+    private static String interval(boolean scored, Comparison comparison) {
+        ConfidenceInterval interval = comparison.interval();
+        return ExperimentResult.delta(scored, interval.lower()) + " to " + ExperimentResult.delta(scored, interval.upper());
     }
 
     private static String level(Comparison comparison) {

@@ -211,11 +211,19 @@ public final class ExperimentResult {
 
     /** A side's average as this kind of comparison shows it: "92.0%" or "3.50". */
     String value(double mean) {
-        return scored ? String.format(Locale.ROOT, "%.2f", mean + 0.0) : percent(mean);
+        return value(scored, mean);
     }
 
     /** A change as this kind of comparison shows it: "+5.0" points or "+0.50". */
     String delta(double change) {
+        return delta(scored, change);
+    }
+
+    static String value(boolean scored, double mean) {
+        return scored ? String.format(Locale.ROOT, "%.2f", mean + 0.0) : percent(mean);
+    }
+
+    static String delta(boolean scored, double change) {
         return scored ? String.format(Locale.ROOT, "%+.2f", change + 0.0) : points(change);
     }
 
