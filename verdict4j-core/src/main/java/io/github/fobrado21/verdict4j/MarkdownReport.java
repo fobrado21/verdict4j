@@ -45,21 +45,33 @@ public final class MarkdownReport {
         results.forEach((title, result) -> titled.add(Map.entry(title,
                 new Entry(title, title, "", Outcome.COMPARED, null, null, result.scored(), result.runs(),
                         result.comparison(), section(result)))));
-        return compose(titled);
+        return compose(titled, true);
     }
 
     /** Entries from results files, possibly of several JVMs, sorted by title. */
     static String renderEntries(Collection<Entry> entries) {
+        return compose(sorted(entries), true);
+    }
+
+    /**
+     * The overview of {@link #renderEntries}, without its title or a section per comparison, and
+     * with the git baselines named instead: short enough for a pull request comment.
+     */
+    static String renderSummary(Collection<Entry> entries) {
+        return compose(sorted(entries), false);
+    }
+
+    private static List<Map.Entry<String, Entry>> sorted(Collection<Entry> entries) {
         List<Map.Entry<String, Entry>> titled = new ArrayList<>(Results.titles(entries).entrySet().stream()
                 .map(e -> Map.entry(e.getValue(), e.getKey())).toList());
         titled.sort(Map.Entry.comparingByKey());
-        return compose(titled);
+        return titled;
     }
 
     // The overview table, then what stopped or was skipped, then a section per comparison. Entries
     // read back from results files had their sections rendered in the JVM that ran them.
-    private static String compose(List<Map.Entry<String, Entry>> titled) {
-        StringBuilder md = new StringBuilder("# verdict4j report\n\n");
+    private static String compose(List<Map.Entry<String, Entry>> titled, boolean full) {
+        StringBuilder md = new StringBuilder(full ? "# verdict4j report\n\n" : "");
         List<Map.Entry<String, Entry>> compared = titled.stream()
                 .filter(e -> e.getValue().outcome() == Outcome.COMPARED).toList();
         if (compared.isEmpty()) {
@@ -82,8 +94,17 @@ public final class MarkdownReport {
             md.append('\n').append(legend(compared.stream().map(e -> e.getValue().scored()).toList()))
                     .append("A verdict needs the whole interval on one side of zero.\n");
         }
+        // A section names its comparison's git baseline; without sections, say it once here.
+        List<String> fromGit = titled.stream().map(e -> e.getValue().baseline()).filter(Objects::nonNull).distinct()
+                .map(MarkdownReport::code).toList();
+        if (!full && !fromGit.isEmpty()) {
+            md.append("\nBaselines from git: ").append(String.join(", ", fromGit)).append(".\n");
+        }
         reasons(md, titled, Outcome.STOPPED, "Stopped before a verdict");
         reasons(md, titled, Outcome.SKIPPED, "Skipped");
+        if (!full) {
+            return md.toString();
+        }
         for (Map.Entry<String, Entry> e : compared) {
             md.append("\n## ").append(code(e.getKey())).append("\n\n");
             if (e.getValue().baseline() != null) {

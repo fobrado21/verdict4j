@@ -1,0 +1,41 @@
+name: verdict4j report
+description: >-
+  Puts verdict4j's reports in the job summary, and its verdicts in one pull request comment,
+  updated in place on every run. Run it after the build, with if: always().
+inputs:
+  working-directory:
+    description: Where to look for reports, in target/verdict4j of this directory and every one below it.
+    default: .
+  maven:
+    description: >-
+      The Maven command, for the report goal when the build stopped before it: ./mvnw if the working
+      directory has one, else mvn. Add what the build needs to read the POM, such as -P or -D flags.
+    default: ''
+  comment:
+    description: Whether to comment on the pull request, true or false.
+    default: 'true'
+  key:
+    description: Tells apart the comments of several jobs on one pull request, such as a matrix.
+    default: verdict4j
+  github-token:
+    description: A token that may comment on pull requests.
+    default: ${{ github.token }}
+outputs:
+  comment:
+    description: What became of the comment, posted, updated, none or refused.
+    value: ${{ steps.report.outputs.comment }}
+runs:
+  using: composite
+  steps:
+    - id: report
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      # Inputs reach the script through the environment, never pasted into it.
+      env:
+        VERDICT4J_MAVEN: ${{ inputs.maven }}
+        VERDICT4J_COMMENT: ${{ inputs.comment }}
+        VERDICT4J_KEY: ${{ inputs.key }}
+        VERDICT4J_PR: ${{ github.event.pull_request.number }}
+        VERDICT4J_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: bash "$GITHUB_ACTION_PATH/report.sh"

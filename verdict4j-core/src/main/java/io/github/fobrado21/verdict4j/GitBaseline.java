@@ -98,8 +98,11 @@ public final class GitBaseline {
         // "git fetch origin main" sets only FETCH_HEAD, and origin/main still isn't there.
         String fetch = "git fetch --depth 1 origin main:refs/remotes/origin/main";
         if ("true".equals(Git.run(dir, "rev-parse", "--is-shallow-repository").text())) {
-            return ref + " isn't in this clone, which is shallow, as CI checkouts are by default. With "
-                    + "actions/checkout set fetch-depth: 0, or fetch the branch first, such as " + fetch;
+            // Fetched by name, a branch is at its latest commit, which may have moved on since a pull
+            // request's merge commit was made; the action takes the merge commit's first parent.
+            return ref + " isn't in this clone, which is shallow, as CI checkouts are by default. On a pull "
+                    + "request, run verdict4j's baseline action (fobrado21/verdict4j/actions/baseline) first, or with "
+                    + "actions/checkout set fetch-depth: 0, or fetch the branch, such as " + fetch;
         }
         return ref + " isn't in this clone. Check the name, or fetch it first, such as " + fetch;
     }

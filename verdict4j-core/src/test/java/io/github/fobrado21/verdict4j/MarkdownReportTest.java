@@ -314,6 +314,42 @@ class MarkdownReportTest {
         assertTrue(replies > 0 && elsewhere > replies && orders > elsewhere, markdown);
     }
 
+    // For a pull request comment: the overview, what stopped or was skipped, and where git
+    // baselines came from; no title, and no section with every case.
+    @Test
+    void aSummaryIsTheOverviewWithoutSections() {
+        List<Results.Entry> entries = List.of(
+                Results.compared(Orders.class, "better", better(), "origin/main at 6f763d6"),
+                Results.compared(Orders.class, "same", same(), null),
+                Results.skipped(Orders.class, "skipped", "unchanged since origin/main at 6f763d6 (prompts/a.txt)",
+                        "origin/main at 6f763d6"),
+                Results.stopped(Orders.class, "stopped", "run 2 failed", null));
+
+        String summary = MarkdownReport.renderSummary(entries);
+        String full = MarkdownReport.renderEntries(entries);
+
+        assertTrue(summary.startsWith("| Comparison | Baseline | Candidate | Change | Interval | Verdict |\n"), summary);
+        assertTrue(summary.contains("""
+                A verdict needs the whole interval on one side of zero.
+
+                Baselines from git: `origin/main at 6f763d6`.
+
+                Stopped before a verdict:
+                """), summary);
+        assertTrue(summary.endsWith("| `Orders.skipped` | `unchanged since origin/main at 6f763d6 (prompts/a.txt)` |\n"),
+                summary);
+        assertFalse(summary.contains("\n## "), summary);
+        assertFalse(summary.contains("<details>"), summary);
+        // Everything in it is in the full report, but the line naming the baselines.
+        assertEquals(full.substring("# verdict4j report\n\n".length(), full.indexOf("\n## ")),
+                summary.replace("\nBaselines from git: `origin/main at 6f763d6`.\n", ""));
+    }
+
+    @Test
+    void aSummarySaysWhenNothingRan() {
+        assertEquals("No comparisons ran.\n", MarkdownReport.renderSummary(List.of()));
+    }
+
     static final class Orders {}
 
     static final class Replies {}

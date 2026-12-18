@@ -1,0 +1,128 @@
+name: Actions
+
+# Runs this repository's GitHub actions (actions/baseline, actions/report) as a user's workflow
+# would on a pull request: the default checkout, a real comment. See CLAUDE.md.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pull-request:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: maven-actions-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: |
+            maven-actions-
+            maven-
+      - name: Test the actions' scripts
+        run: bash actions/test/run.sh
+      - name: Build verdict4j
+        run: ./mvnw -B -ntp install -DskipTests -Dinvoker.skip
+      - id: baseline
+        uses: ./actions/baseline
+      - name: Compare, as the pull request has it
+        working-directory: .github/action-test
+        env:
+          REF: ${{ steps.baseline.outputs.ref }}
+        run: |
+          version=$(../../mvnw -B -ntp -q -f ../../pom.xml -DforceStdout org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate -Dexpression=project.version)
+          echo "VERDICT4J_VERSION=$version" >> "$GITHUB_ENV"
+          ../../mvnw -B -ntp verify -Dverdict4j.version="$version" -Dverdict4j.baseline.ref="$REF"
+      # The prompt's results file names the base: the merge commit's first parent, found as the
+      # merge base, not the base branch's tip.
+      - name: Check the baseline was the merge commit's first parent
+        working-directory: .github/action-test
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          first=$(git rev-parse --short=7 HEAD^1)
+          file=$(ls target/verdict4j/results/ReplyTest.*.json)
+          cat "$file"
+          grep -qF "\"baseline\": \"origin/$BASE at $first\"" "$file"
+      - id: comment
+        uses: ./actions/report
+        if: always()
+        with:
+          working-directory: .github/action-test
+          maven: ../../mvnw -Dverdict4j.version=${{ env.VERDICT4J_VERSION }}
+      - name: Check the comment was posted or updated
+        env:
+          COMMENT: ${{ steps.comment.outputs.comment }}
+        run: |
+          echo "comment: $COMMENT"
+          [ "$COMMENT" = posted ] || [ "$COMMENT" = updated ]
+      - name: Compare, with the prompt edited
+        working-directory: .github/action-test
+        run: |
+          echo "Repeat the order number." >> src/test/resources/prompts/reply.txt
+          ../../mvnw -B -ntp verify -Dverdict4j.version="$VERDICT4J_VERSION" -Dverdict4j.baseline.ref=HEAD
+          grep -q '"outcome": "compared"' target/verdict4j/results/ReplyTest.*.json
+          grep -q '"verdict": "BETTER"' target/verdict4j/results/ReplyTest.*.json
+      - uses: ./actions/report
+        if: always()
+        with:
+          working-directory: .github/action-test
+          maven: ../../mvnw -Dverdict4j.version=${{ env.VERDICT4J_VERSION }}
+          comment: false
+      # A build that stops at the tests never reaches the plugin's report goal: the report action
+      # runs it, so the comparisons that stopped are still reported. A level that isn't one stops
+      # every comparison that gets as far as running.
+      - name: Compare, with a build that fails at the tests
+        working-directory: .github/action-test
+        run: |
+          if ../../mvnw -B -ntp verify -Dverdict4j.version="$VERDICT4J_VERSION" -Dverdict4j.baseline.ref=HEAD -Dverdict4j.level=2; then
+            echo "::error::the build should have failed"
+            exit 1
+          fi
+          [ ! -f target/verdict4j/summary.md ] || [ target/verdict4j/summary.md -ot target/verdict4j/results/.prepared ]
+      - uses: ./actions/report
+        with:
+          working-directory: .github/action-test
+          maven: ../../mvnw -Dverdict4j.version=${{ env.VERDICT4J_VERSION }}
+          comment: false
+      - name: Check the report goal ran and listed what stopped
+        working-directory: .github/action-test
+        run: |
+          cat target/verdict4j/summary.md
+          grep -q 'Stopped before a verdict:' target/verdict4j/summary.md
+          grep -q '| `ModelSwitchTest.repeatsTheOrderNumber` | `verdict4j.level must be a number between 0 and 1' target/verdict4j/summary.md
+          grep -q '| `ReplyTest.repeatsTheOrderNumber` | `verdict4j.level must be a number between 0 and 1' target/verdict4j/summary.md
+
+  # A fork's pull request, or a workflow without pull-requests: write, gets a read-only token: the
+  # action must say it couldn't comment and leave the job green.
+  read-only-token:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Leave a report, as the plugin would
+        run: |
+          mkdir -p module/target/verdict4j/results
+          printf '# verdict4j report\n\nA stand-in report.\n' > module/target/verdict4j/report.md
+          printf 'A stand-in summary.\n' > module/target/verdict4j/summary.md
+          printf '{\n  "outcome": "compared"\n}\n' > module/target/verdict4j/results/T.m-0123456789ab.json
+      - id: report
+        uses: ./actions/report
+        with:
+          working-directory: module
+          key: read-only
+      - name: Check it said it couldn't comment
+        env:
+          COMMENT: ${{ steps.report.outputs.comment }}
+        run: |
+          echo "comment: $COMMENT"
+          [ "$COMMENT" = refused ]

@@ -89,6 +89,11 @@ final class ResultFiles implements Results.Access {
     }
 
     @Override
+    public String renderSummary(Collection<Entry> entries) {
+        return MarkdownReport.renderSummary(entries);
+    }
+
+    @Override
     public String line(Entry entry) {
         return switch (entry.outcome()) {
             case COMPARED -> {

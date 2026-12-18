@@ -7,6 +7,12 @@ assert gathered.contains('| `BetterTest.answers` | 0.0% | 100.0% |')
 assert gathered.contains('| `WorseTest.answers` | 100.0% | 0.0% |')
 assert gathered.contains('| `SkippedTest.answers` | `Assumption failed: no API key` |')
 assert !gathered.contains('GoneTest')
+
+// The summary beside it: the same overview, no sections.
+def summary = new File(basedir, 'target/verdict4j/summary.md').text
+assert summary.startsWith('| Comparison |')
+assert summary.contains('| `WorseTest.answers` | 100.0% | 0.0% |')
+assert !summary.contains('\n## ')
 assert log.contains('Removed 1 results file of an earlier build')
 assert log.contains('BetterTest.answers: better: 0.0% -> 100.0% of runs passed')
 assert log.contains('WorseTest.answers: worse: 100.0% -> 0.0% of runs passed')

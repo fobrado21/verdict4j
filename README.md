@@ -266,7 +266,7 @@ verdict4j.baseline.ref=HEAD
 ```
 
 ```
-./mvnw verify -Dverdict4j.baseline.ref=origin/main    # in CI, the pull request's base branch
+./mvnw verify -Dverdict4j.baseline.ref=origin/main    # in CI, the pull request's base branch: see below
 ```
 
 ```
@@ -279,7 +279,7 @@ verdict4j: SupportReplyTest.repeatsTheOrderNumber, baseline from origin/main at 
 - If no file the candidate reads changed since the branch, the test is skipped and makes no call, so a pull request that doesn't touch a prompt costs nothing and can't raise a false alarm.
 - A prompt file that's new since the branch has nothing to compare with, so its test is skipped too.
 - The files come from where your branch left the base branch, so changes made on the base branch since then aren't counted as yours. In a pull request's merge commit, which is what CI checks out, that's the base branch's latest commit.
-- A CI checkout has only one commit by default. Fetch the base branch first, as `git fetch --depth 1 origin main:refs/remotes/origin/main` (plain `git fetch origin main` doesn't make `origin/main` in such a clone), or the test fails before any call and says so.
+- In CI, the [GitHub actions below](#on-a-pull-request-from-030-not-yet-released) find the base for you. By hand: a pull request's checkout is the merge commit GitHub made, one commit deep. With `fetch-depth: 2`, `-Dverdict4j.baseline.ref=HEAD^1` is the base branch as that merge commit has it. Fetching the branch by name (`git fetch --depth 1 origin main:refs/remotes/origin/main`; plain `git fetch origin main` doesn't make `origin/main` in such a clone) gets its latest commit, which may have moved on: a prompt edited there since would count as yours, reversed. A ref the clone hasn't got fails before any call, and says so.
 - Without `verdict4j.baseline.ref`, a test with no `@Baseline` is a configuration error that names both fixes.
 - Read the prompt inside the `@Candidate` method. One read beforehand and kept in a field would be the same text in both versions, so that's refused rather than run.
 - Only files read through `PromptUnderTest.fromResource` come from the branch. A change in code, such as a new model in Java, or a prompt your own pipeline loads (a Spring AI or LangChain4j template, say), needs `@Baseline` and `@Candidate`, as before.
@@ -324,7 +324,7 @@ The sample's three comparisons, run in two test JVMs:
 [INFO] Report written to /work/support-reply/target/verdict4j/report.md
 ```
 
-- `prepare` clears what earlier builds left when the build starts, so a test renamed since, or left out with `-Dtest`, isn't counted. `report` runs after the tests (`verify`): one `target/verdict4j/report.md` with every JVM's comparisons, including those that were skipped or stopped before a verdict, and a line for each in the log.
+- `prepare` clears what earlier builds left when the build starts, so a test renamed since, or left out with `-Dtest`, isn't counted. `report` runs after the tests (`verify`): one `target/verdict4j/report.md` with every JVM's comparisons, including those that were skipped or stopped before a verdict, and a line for each in the log. Beside it, `summary.md` has just the overview, short enough for a pull request comment.
 - `failOn` takes `worse`, `cant_tell` or `better`, comma-separated, also as `-Dverdict4j.failOn=worse`. The report is written first. Once it's set, a comparison that stopped (a failed model call, say) fails the build too. Without it, verdicts are reported, not enforced, as in JUnit.
 - Don't also put `failOn` on `@Cases` for the same purpose: a failed test stops Maven before `verify`, so the report goal doesn't run. `mvn verdict4j:report` afterwards still writes the report, from the results files.
 - The tests and the plugin must look in the same place. Both default to `target/verdict4j/results` under the module. If you move it, use `-Dverdict4j.results.dir=...`, which both read; a line in `junit-platform.properties` reaches only the tests. With `failOn` set and no results found, the plugin warns instead of passing quietly.
@@ -342,6 +342,46 @@ How often the gate goes red with no real change, measured on the fake model (2,0
 - A pull request that changes no prompt can't go red: with a baseline from git, unchanged comparisons are skipped. Comparisons with an explicit `@Baseline` run every time, so each can still raise the occasional false alarm.
 - The range covers checks that look at unrelated things in an answer (the high end) and checks that partly agree.
 - Set `verdict4j.level=0.99` (in `junit-platform.properties`, or `-D`) for stronger evidence from every comparison: 10 comparisons then go red 4–8% of the time instead of 16–29%. The cost is real changes caught less often: a 10-point drop on 40 cases is called "worse" 41% of the time instead of 64%, a 5-point drop on 200 cases 50% instead of 74%. No setting catches everything: at the usual level, a 5-point drop on 40 cases comes out "worse" only 23% of the time.
+
+### On a pull request (from 0.3.0, not yet released)
+
+Two GitHub actions, around your own build: one finds what to compare with, the other posts the verdicts on the pull request.
+
+```yaml
+name: verdict4j
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: verdict4j-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - id: baseline
+        uses: fobrado21/verdict4j/actions/baseline@v0.3.0
+      - run: ./mvnw -B verify -Dverdict4j.baseline.ref="$REF"
+        env:
+          REF: ${{ steps.baseline.outputs.ref }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      - if: always()
+        uses: fobrado21/verdict4j/actions/report@v0.3.0
+```
+
+- `baseline` points `origin/<base branch>` at the base branch as the pull request's merge commit has it, not at its latest commit, which may have moved on since: an edit made there would count as yours, reversed. It works with the default checkout, one commit deep.
+- `report` puts every module's report in the job summary, and the verdicts, from the plugin's `summary.md`, in one comment, updated on each push. If the build stopped at a failed test, it runs `verdict4j:report` first, so the comparisons that finished, and those that stopped, are still there; give it, in `maven:`, any `-P` or `-D` flags your build needs to read the POM.
+- A pull request on which nothing was compared or stopped (every comparison skipped, because no prompt changed and none has an explicit `@Baseline`) gets no comment. An earlier comment is still updated, so its verdicts never outlive the change they were about. The step's `comment` output says what happened: `posted`, `updated`, `none` or `refused`.
+- A pull request from a fork gets a token that can't comment and no secrets, so no API key. The report action says it couldn't comment, and the report is in the job summary; make real-model tests skip without a key (`assumeTrue`). Don't switch to `pull_request_target` to get around it: that runs the pull request's code with your secrets.
+- `pull-requests: write` is the only permission the comment needs.
+- Several jobs on one pull request, such as a matrix, each need their own `key:` on the report action, or they replace each other's comment.
+- The report action needs the GitHub CLI, which every GitHub-hosted runner has. The actions are tested on Linux runners. Their version is verdict4j's release tag. With a personal token in `github-token`, the action finds its earlier comment by the token's user.
 
 ### Without JUnit
 
@@ -399,7 +439,7 @@ It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. verdict4j n
 
 - **0.1.0, released:** case files, repeated runs (in parallel if you like), exact checks, the paired comparison and its verdict, the JUnit extension, a Markdown report, a fake model and an OpenAI provider.
 - **0.2.0, released:** tokens, latency and cost per answer, each with an interval; a response cache, in memory for one test run or on disk between runs, so the baseline isn't paid for twice; scores instead of pass or fail; a blind AI judge for qualities like tone, with a check of how consistent the judge is.
-- **Next, CI:** the baseline from a git branch and a Maven plugin that gathers every test JVM's results into one report and gates the build (both on `main`); a GitHub Action that posts the comparison on the pull request.
+- **Next, CI (on `main`):** the baseline from a git branch; a Maven plugin that gathers every test JVM's results into one report and gates the build; GitHub actions that post the verdicts on the pull request.
 - **Smarter runs:** how many more cases would settle a "can't tell yet"; stopping early once the answer is clear; a budget cap.
 - **Reach:** more providers, Spring AI and LangChain4j adapters, a Gradle plugin.
 - **History:** quality, cost and latency over time, on a static dashboard.
