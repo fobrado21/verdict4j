@@ -80,7 +80,7 @@ A Markdown report of every comparison in the run goes to `target/verdict4j/repor
 
 From 0.3.0 (not yet released), the report also lists the comparisons that stopped before a verdict (a failed model call, say) with the error, and those that were skipped with the reason.
 
-The report covers one test JVM. Maven and Gradle use one by default, but with Surefire's `forkCount` above 1 or `reuseForks=false`, each JVM rewrites the file and only the last one's comparisons are left in it. From 0.3.0, each comparison also leaves a results file in `target/verdict4j/results`, for a Maven plugin to gather every JVM's into one report; set `verdict4j.results.dir` to move them, or to an empty value to turn them off.
+The report covers one test JVM. Maven and Gradle use one by default, but with Surefire's `forkCount` above 1 or `reuseForks=false`, each JVM rewrites the file and only the last one's comparisons are left in it. From 0.3.0, each comparison also leaves a results file in `target/verdict4j/results`, which [the Maven plugin](#one-report-for-the-whole-build-and-a-gate-from-030-not-yet-released) gathers into one report; set `verdict4j.results.dir` to move them, or to an empty value to turn them off.
 
 By default the verdict is reported and the test passes. `@Cases(value = "...", failOn = Verdict.WORSE)` makes a confident regression fail it. Expect the occasional false alarm: with no real change and 40 cases, about 1 test in 30 still comes out "worse".
 
@@ -286,6 +286,61 @@ verdict4j: SupportReplyTest.repeatsTheOrderNumber, baseline from origin/main at 
 - Files are found in `src/test/resources`, then `src/main/resources`, relative to the current directory. Set `verdict4j.resource.dirs` if yours are elsewhere, and `verdict4j.baseline.dir` if tests don't run from the module's directory.
 - Without JUnit: `GitBaseline.of("origin/main").versions(() -> current())` gives both versions, and which files changed.
 
+### One report for the whole build, and a gate (from 0.3.0, not yet released)
+
+With Surefire's `forkCount` above 1, each test JVM writes its own report. The Maven plugin gathers them all into one, and can fail the build on the verdicts you choose:
+
+```xml
+<build>
+  <plugins>
+    <plugin>
+      <groupId>io.github.fobrado21</groupId>
+      <artifactId>verdict4j-maven-plugin</artifactId>
+      <!-- The same version as verdict4j's: the BOM can't set it, since a BOM sets no plugin versions. -->
+      <version>0.3.0</version>
+      <executions>
+        <execution>
+          <goals>
+            <goal>prepare</goal>
+            <goal>report</goal>
+          </goals>
+        </execution>
+      </executions>
+      <configuration>
+        <failOn>worse</failOn>
+      </configuration>
+    </plugin>
+  </plugins>
+</build>
+```
+
+The sample's three comparisons, run in two test JVMs:
+
+```
+[INFO] --- verdict4j:0.3.0:report (default) @ support-reply-sample ---
+[INFO] JsonReplyTest.repliesWithJsonForTheRightOrder: better: 56.5% -> 96.5% of runs passed, +40.0 points, 95% interval +33.0 to +47.0
+[INFO] ModelSwitchTest.repeatsTheOrderNumber: can't tell yet: 92.5% -> 89.0% of runs passed, -3.5 points, 95% interval -10.0 to +2.5
+[INFO] SupportReplyTest.repeatsTheOrderNumber: better: 59.5% -> 94.0% of runs passed, +34.5 points, 95% interval +27.0 to +41.5
+[INFO] Report written to /work/support-reply/target/verdict4j/report.md
+```
+
+- `prepare` clears what earlier builds left when the build starts, so a test renamed since, or left out with `-Dtest`, isn't counted. `report` runs after the tests (`verify`): one `target/verdict4j/report.md` with every JVM's comparisons, including those that were skipped or stopped before a verdict, and a line for each in the log.
+- `failOn` takes `worse`, `cant_tell` or `better`, comma-separated, also as `-Dverdict4j.failOn=worse`. The report is written first. Once it's set, a comparison that stopped (a failed model call, say) fails the build too. Without it, verdicts are reported, not enforced, as in JUnit.
+- Don't also put `failOn` on `@Cases` for the same purpose: a failed test stops Maven before `verify`, so the report goal doesn't run. `mvn verdict4j:report` afterwards still writes the report, from the results files.
+- It needs Maven 3.9 or newer.
+
+How often the gate goes red with no real change, measured on the fake model (2,000 simulated builds, five seeds):
+
+| Comparisons that read a changed prompt | 40 cases | 200 cases |
+|---|---|---|
+| 1 | 3–4% | 2–3% |
+| 5 | 11–16% | 10–13% |
+| 10 | 18–29% | 16–24% |
+
+- A pull request that changes no prompt can't go red: with a baseline from git, unchanged comparisons are skipped. Comparisons with an explicit `@Baseline` run every time, so each can still raise the occasional false alarm.
+- The range covers checks that look at unrelated things in an answer (the high end) and checks that partly agree.
+- Set `verdict4j.level=0.99` (in `junit-platform.properties`, or `-D`) for stronger evidence from every comparison: 10 comparisons then go red 4–8% of the time instead of 16–29%. The cost is real changes caught less often: a 10-point drop on 40 cases is called "worse" 41% of the time instead of 64%, a 5-point drop on 200 cases 50% instead of 74%. No setting catches everything: at the usual level, a 5-point drop on 40 cases comes out "worse" only 23% of the time.
+
 ### Without JUnit
 
 ```java
@@ -342,7 +397,7 @@ It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. verdict4j n
 
 - **0.1.0, released:** case files, repeated runs (in parallel if you like), exact checks, the paired comparison and its verdict, the JUnit extension, a Markdown report, a fake model and an OpenAI provider.
 - **0.2.0, released:** tokens, latency and cost per answer, each with an interval; a response cache, in memory for one test run or on disk between runs, so the baseline isn't paid for twice; scores instead of pass or fail; a blind AI judge for qualities like tone, with a check of how consistent the judge is.
-- **Next, CI:** the baseline from a git branch (on `main`); a Maven plugin that gathers every test JVM's results into one report and gates the build; a GitHub Action that posts the comparison on the pull request.
+- **Next, CI:** the baseline from a git branch and a Maven plugin that gathers every test JVM's results into one report and gates the build (both on `main`); a GitHub Action that posts the comparison on the pull request.
 - **Smarter runs:** how many more cases would settle a "can't tell yet"; stopping early once the answer is clear; a budget cap.
 - **Reach:** more providers, Spring AI and LangChain4j adapters, a Gradle plugin.
 - **History:** quality, cost and latency over time, on a static dashboard.
