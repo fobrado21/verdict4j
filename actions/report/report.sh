@@ -47,7 +47,7 @@ label() {
   printf '`%s`' "$(printf '%s' "${module:-.}" | tr '`' "'")"
 }
 
-# Every report, or every summary if the reports don't fit, or one per module of a long list.
+# Every report, or every summary if the reports don't fit.
 gather() {
   local kind=$1
   while IFS= read -r report; do
@@ -56,9 +56,10 @@ gather() {
       file="${report%report.md}summary.md"
     fi
     if [ "$modules" -gt 1 ]; then
-      printf '\n**Module %s**\n\n' "$(label "$report")"
+      printf '**Module %s**\n\n' "$(label "$report")"
     fi
     cat "$file"
+    echo
   done < "$work/reports"
 }
 
@@ -90,19 +91,19 @@ export GH_HOST="${GITHUB_SERVER_URL#*://}"
 head=${VERDICT4J_HEAD_SHA:-${GITHUB_SHA:-}}
 run="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID:-}"
 header() {
-  printf '%s\n### verdict4j\n\nFor %s. Every comparison in full is in [%s](%s).\n' \
+  printf '%s\n### verdict4j\n\nFor %s. Every comparison in full is in [%s](%s).\n\n' \
     "$marker" "${head:0:7}" "the run's summary" "$run"
 }
 {
   header
   if [ "$modules" -eq 0 ]; then
-    printf '\nNo report was found: no comparison ran, or the build stopped before the tests.\n'
+    printf 'No report was found: no comparison ran, or the build stopped before the tests.\n'
   else
     gather summary
   fi
 } > "$work/body.md"
 if [ "$(wc -c < "$work/body.md")" -gt "$comment_limit" ]; then
-  { header; printf '\nThe verdicts are too many for a comment.\n'; } > "$work/body.md"
+  { header; printf 'The verdicts are too many for a comment.\n'; } > "$work/body.md"
 fi
 
 # A new comment only when something was compared, or stopped: a pull request that touches no
@@ -118,6 +119,8 @@ if [ ! -s "$work/results" ]; then
   ran=$modules
 fi
 
+# gh's output goes to a file: on an error it prints the response, and a workflow command such as
+# the notice below must start its line to count.
 couldnt() {
   echo "::notice title=verdict4j::Couldn't comment on the pull request ($(tr '\n' ' ' < "$work/err")). A pull request from a fork can't, and otherwise the job needs permissions: pull-requests: write. The report is in the job summary."
   exit 0
@@ -126,12 +129,13 @@ existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$pr/comments" \
   --jq ".[] | select(.user.type == \"Bot\" and (.body | startswith(\"$marker\"))) | .id" 2> "$work/err") || couldnt
 existing=$(printf '%s\n' "$existing" | head -n 1)
 if [ -n "$existing" ]; then
-  gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -F "body=@$work/body.md" > /dev/null 2> "$work/err" \
+  gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -F "body=@$work/body.md" > "$work/out" 2> "$work/err" \
     || couldnt
   echo "Updated the comment: ${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY/pull/$pr#issuecomment-$existing"
 elif [ "$ran" -gt 0 ]; then
-  gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -F "body=@$work/body.md" --jq .html_url 2> "$work/err" \
+  gh api "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -F "body=@$work/body.md" --jq .html_url > "$work/out" 2> "$work/err" \
     || couldnt
+  echo "Commented: $(cat "$work/out")"
 else
   echo "Nothing was compared and there's no earlier comment, so there's no comment."
 fi

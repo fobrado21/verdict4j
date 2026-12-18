@@ -79,7 +79,9 @@ for arg in "$@"; do
   case "$arg" in body=@*) cp "${arg#body=@}" "$FAKE_GH/body.md" ;; esac
 done
 if [ -f "$FAKE_GH/fail" ]; then
-  echo "HTTP 403: Resource not accessible by integration" >&2
+  # As gh does: the response on stdout, the error on stderr.
+  printf '{"message":"Resource not accessible by integration","status":"403"}'
+  echo "gh: Resource not accessible by integration (HTTP 403)" >&2
   exit 1
 fi
 case "$*" in
@@ -133,6 +135,9 @@ report
 contains "$t/summary.md" "REPORT app"
 contains "$t/gh/body.md" "<!-- verdict4j:verdict4j -->"
 contains "$t/gh/body.md" "For abcdef1. Every comparison in full is in [the run's summary](https://github.com/o/r/actions/runs/5)."
+# A blank line before the table, so it's one in every Markdown renderer.
+grep -qzF $'summary](https://github.com/o/r/actions/runs/5).\n\nSUMMARY app' "$t/gh/body.md" || fail "no blank line after the header"
+contains "$t/log" "Commented: https://github.com/o/r/pull/7#issuecomment-99"
 contains "$t/gh/body.md" "SUMMARY app"
 lacks "$t/gh/body.md" "REPORT app"
 contains "$t/gh/calls" "gh api repos/o/r/issues/7/comments -F body=@"
@@ -173,7 +178,8 @@ reset
 module app compared
 touch "$t/gh/fail"
 report
-contains "$t/log" "::notice title=verdict4j::Couldn't comment on the pull request (HTTP 403: Resource not accessible by integration"
+grep -q "^::notice title=verdict4j::Couldn't comment on the pull request (gh: Resource not accessible by integration (HTTP 403)" "$t/log" \
+  || fail "no notice at the start of a line: $(cat "$t/log")"
 contains "$t/summary.md" "REPORT app"
 
 # Not a pull request, or comments off: the job summary only.
