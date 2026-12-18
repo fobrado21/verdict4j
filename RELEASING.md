@@ -38,7 +38,7 @@ Releases go to Maven Central through the Central Portal, from the Release workfl
    ```
 
    The first sets all seven POMs, the BOM included. The second points the sample at the release; CI still runs the sample on the version it just built. Then, in the same pull request, set the version in the README's Setup section (the first time, also drop its "isn't on Maven Central yet" line), drop "not yet released" from the README's sections on what this release adds, run the sample, refresh the numbers in both READMEs, and merge.
-2. Tag the merge commit and push the tag:
+2. Tag the merge commit and push the tag. The tag is also the GitHub actions' version (`fobrado21/verdict4j/actions/report@v0.1.0`), so it never moves:
 
    ```sh
    git tag -a v0.1.0 -m "verdict4j 0.1.0"

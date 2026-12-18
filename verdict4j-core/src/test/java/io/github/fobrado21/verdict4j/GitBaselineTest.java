@@ -271,7 +271,8 @@ class GitBaselineTest {
                 () -> GitBaseline.of("HEAD~1", clones.resolve("shallow")));
 
         assertTrue(e.getMessage().startsWith("HEAD~1 isn't in this clone, which is shallow"), e.getMessage());
-        assertTrue(e.getMessage().contains("fetch-depth: 0"), e.getMessage());
+        assertTrue(e.getMessage().contains("run verdict4j's baseline action (fobrado21/verdict4j/actions/baseline) first, "
+                + "or with actions/checkout set fetch-depth: 0"), e.getMessage());
     }
 
     @Test

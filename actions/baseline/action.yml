@@ -1,0 +1,28 @@
+name: verdict4j baseline
+description: >-
+  Finds the commit a pull request's prompts are compared with, and gives the git ref to pass to the
+  build as -Dverdict4j.baseline.ref.
+inputs:
+  base:
+    description: The branch to compare with. The pull request's base branch by default.
+    default: ${{ github.base_ref }}
+  working-directory:
+    description: A directory inside the repository.
+    default: .
+outputs:
+  ref:
+    description: >-
+      The git ref for -Dverdict4j.baseline.ref, such as origin/main. Empty when the run isn't for a
+      pull request.
+    value: ${{ steps.baseline.outputs.ref }}
+runs:
+  using: composite
+  steps:
+    - id: baseline
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      # Inputs reach the script through the environment, never pasted into it.
+      env:
+        VERDICT4J_BASE: ${{ inputs.base }}
+        VERDICT4J_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: bash "$GITHUB_ACTION_PATH/baseline.sh"
