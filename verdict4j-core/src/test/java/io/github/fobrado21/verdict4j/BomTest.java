@@ -31,8 +31,9 @@ class BomTest {
                 "the BOM's version; set it in verdict4j-bom/pom.xml along with the others");
     }
 
-    // Every module is published, so every module but the BOM belongs in it. A module that isn't
-    // published would have to be left out here on purpose.
+    // Every module is published, so every module but the BOM belongs in it, except the Maven
+    // plugin: importing a BOM sets the versions of dependencies, never of plugins, so listing it
+    // would look as if it did. A module that isn't published would have to be left out on purpose.
     @Test
     void managesEveryPublishedModuleAtTheProjectsVersion() throws Exception {
         Element parent = read(ROOT.resolve("pom.xml"));
@@ -40,6 +41,14 @@ class BomTest {
 
         List<String> published = new ArrayList<>(texts(elements(parent, "modules", "module")));
         published.remove("verdict4j-bom");
+        published.removeIf(module -> {
+            try {
+                List<Element> packaging = elements(read(ROOT.resolve(module + "/pom.xml")), "packaging");
+                return !packaging.isEmpty() && packaging.get(0).getTextContent().trim().equals("maven-plugin");
+            } catch (Exception e) {
+                throw new IllegalStateException(module, e);
+            }
+        });
 
         List<Element> managed = elements(bom, "dependencyManagement", "dependencies", "dependency");
         assertEquals(published, managed.stream().map(d -> child(d, "artifactId")).toList(),

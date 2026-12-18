@@ -8,11 +8,8 @@ import io.github.fobrado21.verdict4j.ResponseCache.Recorded;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AccessDeniedException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -35,8 +32,6 @@ final class CacheFiles {
     /** Part of every key: a new format reads every older file as a miss. */
     static final int FORMAT = 1;
 
-    private static final int MOVE_ATTEMPTS = 6;
-
     private static final String GITIGNORE = """
             # Written by verdict4j with this directory, which holds prompts and model answers in plain
             # text. Delete this file to commit them.
@@ -52,7 +47,7 @@ final class CacheFiles {
             boolean created = !Files.isDirectory(directory);
             Files.createDirectories(directory);
             if (created) {
-                writeAtomically(directory.resolve(".gitignore"), GITIGNORE);
+                AtomicFiles.write(directory.resolve(".gitignore"), GITIGNORE);
             }
         } catch (IOException e) {
             throw new UncheckedIOException("couldn't create the cache directory " + directory, e);
@@ -76,7 +71,7 @@ final class CacheFiles {
     }
 
     void write(Key key, Recorded recorded) throws IOException {
-        writeAtomically(file(key), entry(key, recorded));
+        AtomicFiles.write(file(key), entry(key, recorded));
     }
 
     Path file(Key key) {
@@ -171,42 +166,6 @@ final class CacheFiles {
 
     private static String number(Map<String, JsonValue> fields, String name) {
         return fields.get(name) instanceof JsonNumber n ? n.text() : null;
-    }
-
-    // A whole file or none: a reader in another JVM never sees half of one.
-    private void writeAtomically(Path target, String text) throws IOException {
-        Path temp = Files.createTempFile(directory, target.getFileName() + ".", ".tmp");
-        try {
-            Files.writeString(temp, text, StandardCharsets.UTF_8);
-            for (int attempt = 1; ; attempt++) {
-                try {
-                    try {
-                        Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
-                    } catch (AtomicMoveNotSupportedException e) {
-                        Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-                    }
-                    break;
-                } catch (AccessDeniedException e) {
-                    // Windows won't replace a file that another process is moving into place or has
-                    // open without sharing at that moment. Seen with two writers on one directory.
-                    if (attempt == MOVE_ATTEMPTS) {
-                        throw e;
-                    }
-                    try {
-                        Thread.sleep(attempt * 5L);
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                        throw e;
-                    }
-                }
-            }
-        } finally {
-            try {
-                Files.deleteIfExists(temp);
-            } catch (IOException e) {
-                // A stray temporary file is harmless: no key reads it.
-            }
-        }
     }
 
     private static String sha256(String text) {

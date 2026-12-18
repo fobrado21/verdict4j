@@ -46,6 +46,7 @@
     <module>verdict4j-fake</module>
     <module>verdict4j-junit</module>
     <module>verdict4j-openai</module>
+    <module>verdict4j-maven-plugin</module>
   </modules>
 
   <properties>
@@ -163,6 +164,16 @@
           <groupId>com.github.siom79.japicmp</groupId>
           <artifactId>japicmp-maven-plugin</artifactId>
           <version>0.28.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-plugin-plugin</artifactId>
+          <version>3.16.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-invoker-plugin</artifactId>
+          <version>3.10.1</version>
         </plugin>
       </plugins>
     </pluginManagement>

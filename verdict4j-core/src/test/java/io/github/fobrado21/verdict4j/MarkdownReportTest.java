@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.fobrado21.verdict4j.internal.Results;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -225,6 +226,100 @@ class MarkdownReportTest {
     @Test
     void refusesMissingResults() {
         assertThrows(NullPointerException.class, () -> MarkdownReport.render(null));
+    }
+
+    // The Maven plugin's report, gathered from results files, reads exactly as the one a single JVM
+    // writes from its results.
+    @Test
+    void readsTheSameGatheredFromResultsFiles() {
+        Map<String, ExperimentResult> results = new LinkedHashMap<>();
+        results.put("Orders.better", better());
+        results.put("Orders.same", same());
+
+        String gathered = MarkdownReport.renderEntries(List.of(
+                Results.compared(Orders.class, "same", results.get("Orders.same"), null),
+                Results.compared(Orders.class, "better", results.get("Orders.better"), null)));
+
+        assertEquals(MarkdownReport.render(results), gathered);
+    }
+
+    @Test
+    void listsWhatStoppedOrWasSkippedAfterTheOverview() {
+        String markdown = MarkdownReport.renderEntries(List.of(
+                Results.compared(Orders.class, "better", better(), null),
+                Results.skipped(Orders.class, "skipped", "unchanged since `origin/main` at 6f763d6 (prompts/a.txt)", null),
+                Results.stopped(Orders.class, "stopped", "run 2 failed: <b>@someone</b> | x\nsecond line", null)));
+
+        assertTrue(markdown.contains("""
+                A verdict needs the whole interval on one side of zero.
+
+                Stopped before a verdict:
+
+                | Comparison | Why |
+                |---|---|
+                | `Orders.stopped` | `run 2 failed: <b>@someone</b> \\| x second line` |
+
+                Skipped:
+
+                | Comparison | Why |
+                |---|---|
+                | `Orders.skipped` | ``unchanged since `origin/main` at 6f763d6 (prompts/a.txt)`` |
+
+                ## `Orders.better`
+                """), markdown);
+        assertEquals(1, count(markdown, "\n## "), markdown);
+    }
+
+    @Test
+    void saysWhenNothingRanButSomeWereSkipped() {
+        String markdown = MarkdownReport.renderEntries(List.of(Results.skipped(Orders.class, "a", "why", null)));
+
+        assertEquals("""
+                # verdict4j report
+
+                No comparisons ran.
+
+                Skipped:
+
+                | Comparison | Why |
+                |---|---|
+                | `Orders.a` | `why` |
+                """, markdown);
+    }
+
+    @Test
+    void namesTheBaselineAComparisonTookFromGit() {
+        String markdown = MarkdownReport.renderEntries(List.of(Results.compared(Orders.class, "better", better(),
+                "origin/main at 6f763d6 (the merge base; the tip is 89abcde)")));
+
+        assertTrue(markdown.contains("""
+                ## `Orders.better`
+
+                Baseline: the candidate with its files at `origin/main at 6f763d6 (the merge base; the tip is 89abcde)`.
+
+                ✅ **better**: 50.0% → 100.0%"""), markdown);
+    }
+
+    @Test
+    void sortsGatheredComparisonsByTitleAndTellsSharedSimpleNamesApart() {
+        String markdown = MarkdownReport.renderEntries(List.of(
+                Results.compared(Replies.class, "better", better(), null),
+                Results.compared(Orders.class, "same", same(), null),
+                Results.compared(Elsewhere.Orders.class, "same", same(), null)));
+
+        int elsewhere = markdown.indexOf("| `io.github.fobrado21.verdict4j.MarkdownReportTest$Elsewhere$Orders.same` |");
+        int orders = markdown.indexOf("| `io.github.fobrado21.verdict4j.MarkdownReportTest$Orders.same` |");
+        int replies = markdown.indexOf("| `Replies.better` |");
+        // Plain string order, as before: capitals first.
+        assertTrue(replies > 0 && elsewhere > replies && orders > elsewhere, markdown);
+    }
+
+    static final class Orders {}
+
+    static final class Replies {}
+
+    static final class Elsewhere {
+        static final class Orders {}
     }
 
     private static ExperimentResult better() {

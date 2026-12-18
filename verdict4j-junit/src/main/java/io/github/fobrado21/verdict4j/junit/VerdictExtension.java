@@ -5,9 +5,11 @@ import io.github.fobrado21.verdict4j.CaseFile;
 import io.github.fobrado21.verdict4j.Experiment;
 import io.github.fobrado21.verdict4j.ExperimentResult;
 import io.github.fobrado21.verdict4j.GitBaseline;
+import io.github.fobrado21.verdict4j.PairedBootstrap;
 import io.github.fobrado21.verdict4j.ResponseCache;
 import io.github.fobrado21.verdict4j.RunFailedException;
 import io.github.fobrado21.verdict4j.Verdict;
+import io.github.fobrado21.verdict4j.internal.Results;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -46,6 +48,13 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
     static final String DEFAULT_REPORT_FILE = "target/verdict4j/report.md";
 
     /**
+     * JUnit configuration parameter: where each comparison's results file goes, for the Maven plugin
+     * to gather; empty turns them off.
+     */
+    static final String RESULTS_DIR = "verdict4j.results.dir";
+    static final String DEFAULT_RESULTS_DIR = "target/verdict4j/results";
+
+    /**
      * JUnit configuration parameter: "memory" (the default) keeps answers for the test run, "disk" also
      * in files for later runs, "off" doesn't keep them.
      */
@@ -62,6 +71,12 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
 
     /** JUnit configuration parameter: resource directories, comma-separated, relative to that directory. */
     static final String RESOURCE_DIRS = "verdict4j.resource.dirs";
+
+    /**
+     * JUnit configuration parameter: the level of every comparison's interval, 0.95 by default. A
+     * higher one, such as 0.99, raises fewer false alarms and catches fewer real changes.
+     */
+    static final String LEVEL = "verdict4j.level";
 
     /** JUnit configuration parameter: the directory of a "disk" cache. */
     static final String CACHE_DIR = "verdict4j.cache.dir";
@@ -96,89 +111,129 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         invocation.skip();
 
         Class<?> testClass = context.getRequiredTestClass();
-        Object instance = invocationContext.getTarget().orElse(null);
-        String problem = signatureProblem(method);
-        if (problem != null) {
-            throw new ExtensionConfigurationException(problem);
-        }
-        Method baselineMethod = versionMethod(testClass, Baseline.class);
-        Method candidateMethod = versionMethod(testClass, Candidate.class);
-        if (candidateMethod == null) {
-            throw new ExtensionConfigurationException(
-                    testClass.getSimpleName() + " needs a method annotated @Candidate that returns the candidate version");
-        }
-        Object baseline;
-        Object candidate;
-        String from = null;
-        if (baselineMethod != null) {
-            baseline = invokeVersion(baselineMethod, instance, method);
-            candidate = invokeVersion(candidateMethod, instance, method);
-        } else {
-            GitBaseline.Versions<Object> versions = fromGit(context, testClass, instance, candidateMethod, method);
-            baseline = versions.baseline();
-            candidate = versions.candidate();
-            from = versions.from().toString();
-        }
-        List<Case> cases = cases(testClass, settings.get().value());
-
-        Experiment experiment;
+        // Every comparison leaves a results file, whatever became of it, so a report gathered from
+        // them can't look clean while a test failed.
+        String baselineFrom = null;
+        boolean recorded = false;
         try {
-            experiment = Experiment.of(cases).withRuns(settings.get().runs())
-                    .withConcurrency(settings.get().concurrency());
-            ResponseCache cache = cache(context);
-            if (cache != null) {
-                experiment = experiment.withCache(cache);
+            Object instance = invocationContext.getTarget().orElse(null);
+            String problem = signatureProblem(method);
+            if (problem != null) {
+                throw new ExtensionConfigurationException(problem);
             }
-        } catch (IllegalArgumentException e) {
-            throw new ExtensionConfigurationException(settings.get().value() + ": " + e.getMessage(), e);
-        }
-        ExperimentResult result;
-        try {
-            if (method.getParameterCount() == 3) {
-                result = experiment.compareScores(baseline, candidate, (c, version) -> {
-                    Score score = new Score();
-                    ReflectionSupport.invokeMethod(method, instance, c, version, score);
-                    return score.value(method.getName(), c);
-                });
+            Method baselineMethod = versionMethod(testClass, Baseline.class);
+            Method candidateMethod = versionMethod(testClass, Candidate.class);
+            if (candidateMethod == null) {
+                throw new ExtensionConfigurationException(
+                        testClass.getSimpleName() + " needs a method annotated @Candidate that returns the candidate version");
+            }
+            Object baseline;
+            Object candidate;
+            if (baselineMethod != null) {
+                baseline = invokeVersion(baselineMethod, instance, method);
+                candidate = invokeVersion(candidateMethod, instance, method);
             } else {
-                result = experiment.compare(baseline, candidate,
-                        (c, version) -> ReflectionSupport.invokeMethod(method, instance, c, version));
+                GitBaseline git = gitBaseline(context, testClass);
+                baselineFrom = git.toString();
+                GitBaseline.Versions<Object> versions = fromGit(git, testClass, instance, candidateMethod, method);
+                baseline = versions.baseline();
+                candidate = versions.candidate();
             }
-        } catch (RunFailedException e) {
-            // A failed assumption (say, no API key for a real model) skips the test, as anywhere else.
-            if (e.getCause() instanceof TestAbortedException aborted) {
-                throw aborted;
+            List<Case> cases = cases(testClass, settings.get().value());
+            PairedBootstrap bootstrap = bootstrap(context);
+
+            Experiment experiment;
+            try {
+                experiment = Experiment.of(cases).withRuns(settings.get().runs())
+                        .withConcurrency(settings.get().concurrency());
+                ResponseCache cache = cache(context);
+                if (cache != null) {
+                    experiment = experiment.withCache(cache);
+                }
+            } catch (IllegalArgumentException e) {
+                throw new ExtensionConfigurationException(settings.get().value() + ": " + e.getMessage(), e);
+            }
+            if (bootstrap != null) {
+                experiment = experiment.withBootstrap(bootstrap);
+            }
+            ExperimentResult result;
+            try {
+                if (method.getParameterCount() == 3) {
+                    result = experiment.compareScores(baseline, candidate, (c, version) -> {
+                        Score score = new Score();
+                        ReflectionSupport.invokeMethod(method, instance, c, version, score);
+                        return score.value(method.getName(), c);
+                    });
+                } else {
+                    result = experiment.compare(baseline, candidate,
+                            (c, version) -> ReflectionSupport.invokeMethod(method, instance, c, version));
+                }
+            } catch (RunFailedException e) {
+                // A failed assumption (say, no API key for a real model) skips the test, as anywhere else.
+                if (e.getCause() instanceof TestAbortedException aborted) {
+                    throw aborted;
+                }
+                throw e;
+            }
+
+            String summary = result.summary();
+            context.publishReportEntry(REPORT_KEY, summary);
+            System.out.println("verdict4j: " + testClass.getSimpleName() + "." + method.getName()
+                    + (baselineFrom == null ? "" : ", baseline from " + baselineFrom) + "\n"
+                    + summary.lines().map(line -> "  " + line).collect(Collectors.joining("\n")));
+            recorded = true;
+            record(context, Results.compared(testClass, method.getName(), result, baselineFrom));
+
+            if (result.everyRunFailed()) {
+                throw new AssertionError("every run failed on both sides, so the test itself is probably broken\n" + summary);
+            }
+            Verdict verdict = result.comparison().verdict();
+            if (Arrays.asList(settings.get().failOn()).contains(verdict)) {
+                throw new AssertionError("the verdict is \"" + words(verdict) + "\", which this test fails on\n" + summary);
+            }
+        } catch (TestAbortedException e) {
+            record(context, Results.skipped(testClass, method.getName(), reason(e), baselineFrom));
+            throw e;
+        } catch (Throwable e) {
+            if (!recorded) {
+                record(context, Results.stopped(testClass, method.getName(), reason(e), baselineFrom));
             }
             throw e;
         }
-
-        String summary = result.summary();
-        context.publishReportEntry(REPORT_KEY, summary);
-        System.out.println("verdict4j: " + testClass.getSimpleName() + "." + method.getName()
-                + (from == null ? "" : ", baseline from " + from) + "\n"
-                + summary.lines().map(line -> "  " + line).collect(Collectors.joining("\n")));
-        report(context, testClass, method, result);
-
-        if (result.everyRunFailed()) {
-            throw new AssertionError("every run failed on both sides, so the test itself is probably broken\n" + summary);
-        }
-        Verdict verdict = result.comparison().verdict();
-        if (Arrays.asList(settings.get().failOn()).contains(verdict)) {
-            throw new AssertionError("the verdict is \"" + words(verdict) + "\", which this test fails on\n" + summary);
-        }
     }
 
-    // One report per test run: the root context's store lives exactly that long.
-    private static void report(ExtensionContext context, Class<?> testClass, Method method, ExperimentResult result) {
+    // Kept whole in the results file, within reason: the report cuts it shorter. A run that failed
+    // says which; its cause says why, such as the model call's error.
+    static String reason(Throwable e) {
+        String message = e.getMessage() == null || e.getMessage().isBlank() ? e.toString() : e.getMessage();
+        Throwable cause = e.getCause();
+        if (cause != null && (cause.getMessage() == null || !message.contains(cause.getMessage()))) {
+            message += ": " + cause;
+        }
+        return message.length() <= 2_000 ? message : message.substring(0, 2_000) + "…";
+    }
+
+    // The run's report and this comparison's results file. Neither may fail a comparison that
+    // worked: a report or a file that can't be written is a warning.
+    private static void record(ExtensionContext context, Results.Entry entry) {
         try {
             Optional<Path> file = reportFile(context.getConfigurationParameter(REPORT_FILE));
             if (file.isPresent()) {
                 context.getRoot().getStore(NAMESPACE)
                         .getOrComputeIfAbsent(RunReport.class.getName(), key -> new RunReport(file.get()), RunReport.class)
-                        .add(testClass, method.getName(), result);
+                        .add(entry);
             }
         } catch (RuntimeException e) {
             System.err.println("verdict4j: couldn't write the report: " + e);
+        }
+        Optional<Path> results = resultsDir(context.getConfigurationParameter(RESULTS_DIR));
+        if (results.isPresent()) {
+            try {
+                Results.write(results.get(), entry);
+            } catch (IOException | RuntimeException e) {
+                System.err.println("verdict4j: couldn't write the results file of " + entry.simpleName() + "."
+                        + entry.method() + " to " + results.get().toAbsolutePath() + ": " + e);
+            }
         }
     }
 
@@ -215,8 +270,28 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         }
     }
 
+    // One level for the whole run, so a build that fails on "worse" can ask for stronger evidence
+    // when it has many comparisons: each one can raise a false alarm.
+    private static PairedBootstrap bootstrap(ExtensionContext context) {
+        Optional<String> setting = context.getConfigurationParameter(LEVEL).map(String::trim);
+        if (setting.isEmpty() || setting.get().isEmpty()) {
+            return null;
+        }
+        try {
+            return new PairedBootstrap().withLevel(Double.parseDouble(setting.get()));
+        } catch (IllegalArgumentException e) {
+            throw new ExtensionConfigurationException(LEVEL + " must be a number between 0 and 1, such as 0.99; got \""
+                    + setting.get() + "\"", e);
+        }
+    }
+
     static Optional<Path> reportFile(Optional<String> setting) {
         String value = setting.orElse(DEFAULT_REPORT_FILE).trim();
+        return value.isEmpty() ? Optional.empty() : Optional.of(Path.of(value));
+    }
+
+    static Optional<Path> resultsDir(Optional<String> setting) {
+        String value = setting.orElse(DEFAULT_RESULTS_DIR).trim();
         return value.isEmpty() ? Optional.empty() : Optional.of(Path.of(value));
     }
 
@@ -247,15 +322,8 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
     // The @Candidate built twice, from the working tree and with its files at the ref. A comparison
     // whose files didn't change is skipped: it would cost the calls of an A/A run, and with no real
     // change still call a winner about 1 time in 20.
-    private static GitBaseline.Versions<Object> fromGit(ExtensionContext context, Class<?> testClass, Object instance,
+    private static GitBaseline.Versions<Object> fromGit(GitBaseline git, Class<?> testClass, Object instance,
             Method candidateMethod, Method casesMethod) {
-        String ref = context.getConfigurationParameter(BASELINE_REF).map(String::trim).orElse("");
-        if (ref.isEmpty()) {
-            throw new ExtensionConfigurationException(testClass.getSimpleName() + " needs a method annotated @Baseline "
-                    + "that returns the baseline version, or " + BASELINE_REF + " set to a git ref, such as origin/main, "
-                    + "to compare the @Candidate with its files at that ref");
-        }
-        GitBaseline git = gitBaseline(context, ref);
         GitBaseline.Versions<Object> versions;
         try {
             versions = git.versions(() -> invokeVersion(candidateMethod, instance, casesMethod));
@@ -265,7 +333,7 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         String name = testClass.getSimpleName() + "." + casesMethod.getName();
         if (versions.read().isEmpty()) {
             throw new ExtensionConfigurationException("@Candidate method " + candidateMethod.getName() + "() read no file "
-                    + "through PromptUnderTest.fromResource while it ran, so at " + ref + " it's the same version and "
+                    + "through PromptUnderTest.fromResource while it ran, so at " + git.ref() + " it's the same version and "
                     + "there's nothing to compare. Read its prompt inside the method, not into a field beforehand, or add "
                     + "a @Baseline");
         }
@@ -286,7 +354,13 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
 
     // Resolved once per test run, so every class compares with the same commit and a missing ref
     // fails before any model call.
-    private static GitBaseline gitBaseline(ExtensionContext context, String ref) {
+    private static GitBaseline gitBaseline(ExtensionContext context, Class<?> testClass) {
+        String ref = context.getConfigurationParameter(BASELINE_REF).map(String::trim).orElse("");
+        if (ref.isEmpty()) {
+            throw new ExtensionConfigurationException(testClass.getSimpleName() + " needs a method annotated @Baseline "
+                    + "that returns the baseline version, or " + BASELINE_REF + " set to a git ref, such as origin/main, "
+                    + "to compare the @Candidate with its files at that ref");
+        }
         Path directory = Path.of(context.getConfigurationParameter(BASELINE_DIR).map(String::trim).orElse(""));
         Optional<List<Path>> dirs = context.getConfigurationParameter(RESOURCE_DIRS)
                 .map(value -> Arrays.stream(value.split(",")).map(String::trim).filter(dir -> !dir.isEmpty())
