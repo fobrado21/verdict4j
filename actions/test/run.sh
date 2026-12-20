@@ -244,6 +244,21 @@ contains "$t/summary.md" '**Module `app`**'
 contains "$t/gh/body.md" '**Module `web`**'
 [ "$(grep -n 'Module' "$t/gh/body.md" | head -n 1 | grep -c app)" = 1 ] || fail "modules out of order"
 
+# A multi-module build with the plugin in the parent: the parent and a module without comparisons
+# have reports that say nothing ran, and are left out.
+reset
+module app compared
+for empty in . lib; do
+  mkdir -p "$t/project/$empty/target/verdict4j/results"
+  touch -d '2026-01-01 00:00:00' "$t/project/$empty/target/verdict4j/results/.prepared"
+  printf '# verdict4j report\n\nNo comparisons ran.\n' > "$t/project/$empty/target/verdict4j/report.md"
+  printf 'No comparisons ran.\n' > "$t/project/$empty/target/verdict4j/summary.md"
+done
+report
+lacks "$t/summary.md" "No comparisons ran."
+lacks "$t/gh/body.md" "Module"
+contains "$t/gh/body.md" "SUMMARY app"
+
 # Too long for a comment: a short one pointing at the run.
 reset
 module app compared

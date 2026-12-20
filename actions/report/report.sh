@@ -38,7 +38,15 @@ while IFS= read -r prepared; do
   fi
 done < "$work/prepared"
 
-find . -path '*/target/verdict4j/report.md' -not -path '*/node_modules/*' | sort > "$work/reports"
+# Not a module where the plugin ran but no comparison left a file, such as a multi-module build's
+# parent or a module without comparisons: its report only says that nothing ran.
+find . -path '*/target/verdict4j/report.md' -not -path '*/node_modules/*' | sort | while IFS= read -r report; do
+  results="${report%report.md}results"
+  if [ -d "$results" ] && [ -z "$(find "$results" -name '*.json' -print -quit)" ]; then
+    continue
+  fi
+  echo "$report"
+done > "$work/reports"
 modules=$(grep -c . "$work/reports")
 
 # Module paths come from the repository: shown as code, with no backtick to break out of it.

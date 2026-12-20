@@ -48,7 +48,7 @@ Releases go to Maven Central through the Central Portal, from the Release workfl
 
 3. In Actions, open Release and choose Run workflow. In the box that opens, switch "Use workflow from" to Tags, pick the tag, and press the green Run workflow button in that box; the run then shows under Release within seconds. Or from a terminal: `gh workflow run Release --ref v0.1.0 -R fobrado21/verdict4j`. It refuses a snapshot or a tag that doesn't match the POMs, runs the tests, signs everything and uploads. It stops when the Portal has validated the upload.
 4. On the Portal, under Deployments, look over "verdict4j 0.1.0" (seven POMs; a jar, sources and Javadoc for core, fake, junit, openai and the Maven plugin; a signature for each), then Publish. For 0.1.0, Maven Central served the files within 10 minutes; search sites can take longer.
-5. On a branch, set the next version with the first command, for example `0.2.0-SNAPSHOT`, and set `verdict4j.api.baseline` in the parent POM to the version just released, so the build checks the API against it. The sample keeps the released version.
+5. On a branch, set the next version with the first command, for example `0.2.0-SNAPSHOT`, and set `verdict4j.api.baseline` in the parent POM to the version just released, so the build checks the API against it. The sample and the GitHub actions' test project keep the released version.
 
 If validation fails, the deployment's card on the Portal lists what failed. Drop the deployment, fix the cause and run the workflow again. If the fix changes code, the tag has to move; that's safe while nothing was published.
 
