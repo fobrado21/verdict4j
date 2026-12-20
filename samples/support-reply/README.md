@@ -1,6 +1,6 @@
 # Sample: support replies
 
-A small project that uses verdict4j the way yours would: its own `pom.xml` with no parent, the verdict4j BOM, and its own JUnit version (6.0.3). It runs on stand-in models, so it needs no API key and costs nothing. They carry made-up prices, so each test also shows what its change would cost per answer.
+A small project that uses verdict4j the way yours would: its own `pom.xml` with no parent, the verdict4j BOM, the Maven plugin, and its own JUnit version (6.0.3). It runs on stand-in models, so it needs no API key and costs nothing. They carry made-up prices, so each test also shows what its change would cost per answer.
 
 ## What it compares
 
@@ -14,10 +14,10 @@ All three read the same 40 cases from `src/test/resources/cases/orders.jsonl`.
 
 ## Run it
 
-It uses verdict4j 0.2.0 from Maven Central. From the repository root:
+It uses verdict4j 0.3.0 from Maven Central. From the repository root:
 
 ```
-./mvnw -f samples/support-reply/pom.xml test
+./mvnw -f samples/support-reply/pom.xml verify
 ```
 
 Each test prints its verdict:
@@ -35,7 +35,16 @@ verdict4j: SupportReplyTest.repeatsTheOrderNumber
   spent      $0.098 on 400 answers
 ```
 
-The same results, as Markdown with every case listed, land in `target/verdict4j/report.md`.
+Then the Maven plugin logs a line for each comparison, and writes all three, as Markdown with every case listed, to `target/verdict4j/report.md`, and their overview to `summary.md`:
+
+```
+[INFO] --- verdict4j:0.3.0:report (default) @ support-reply-sample ---
+[INFO] JsonReplyTest.repliesWithJsonForTheRightOrder: better: 56.5% -> 96.5% of runs passed, +40.0 points, 95% interval +33.0 to +47.0
+[INFO] ModelSwitchTest.repeatsTheOrderNumber: can't tell yet: 92.5% -> 89.0% of runs passed, -3.5 points, 95% interval -10.0 to +2.5
+[INFO] SupportReplyTest.repeatsTheOrderNumber: better: 59.5% -> 94.0% of runs passed, +34.5 points, 95% interval +27.0 to +41.5
+```
+
+`-Dverdict4j.failOn=worse` would fail the build on a "worse"; none of these is.
 
 The stand-ins are seeded, so you get the same numbers every time. A real model gives slightly different numbers on every run; that's the point of the interval.
 

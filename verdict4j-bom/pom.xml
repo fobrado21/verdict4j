@@ -8,7 +8,7 @@
        into the user's build. Keep the version in step with the other modules. -->
   <groupId>io.github.fobrado21</groupId>
   <artifactId>verdict4j-bom</artifactId>
-  <version>0.3.0-SNAPSHOT</version>
+  <version>0.3.0</version>
   <packaging>pom</packaging>
 
   <name>verdict4j BOM</name>
