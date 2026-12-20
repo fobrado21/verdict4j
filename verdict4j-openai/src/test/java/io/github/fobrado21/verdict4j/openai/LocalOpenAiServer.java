@@ -84,7 +84,7 @@ final class LocalOpenAiServer implements AutoCloseable {
 
     private final HttpServer server;
     private final List<Request> requests = new CopyOnWriteArrayList<>();
-    private final Duration delay;
+    private final Function<Request, Duration> delay;
     private final AtomicInteger inFlight = new AtomicInteger();
     private final AtomicInteger peakInFlight = new AtomicInteger();
 
@@ -94,6 +94,11 @@ final class LocalOpenAiServer implements AutoCloseable {
 
     /** Waits {@code delay} before each reply, so calls that run in parallel really overlap. */
     LocalOpenAiServer(Function<Request, Reply> reply, Duration delay) {
+        this(reply, request -> delay);
+    }
+
+    /** Waits as long as {@code delay} says for each request before replying. */
+    LocalOpenAiServer(Function<Request, Reply> reply, Function<Request, Duration> delay) {
         this.delay = delay;
         try {
             server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -133,12 +138,13 @@ final class LocalOpenAiServer implements AutoCloseable {
     private void handle(HttpExchange exchange, Function<Request, Reply> reply) throws IOException {
         peakInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
         try {
-            if (!delay.isZero()) {
-                Thread.sleep(delay.toMillis());
-            }
             byte[] body = exchange.getRequestBody().readAllBytes();
             Request request = new Request(exchange.getRequestURI().getPath(),
                     exchange.getRequestHeaders().getFirst("Authorization"), JSON.readTree(body));
+            Duration wait = delay.apply(request);
+            if (!wait.isZero()) {
+                Thread.sleep(wait.toMillis());
+            }
             requests.add(request);
             Reply answer = reply.apply(request);
             byte[] bytes = answer.body().getBytes(StandardCharsets.UTF_8);
