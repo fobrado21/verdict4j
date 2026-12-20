@@ -221,7 +221,7 @@ tokens in  46 -> 92 per answer, +101%
 tokens out 3.3 -> 3.4 per answer, +5%, 95% interval -2% to +13%
 ```
 
-Ollama's own counts for the same 240 calls averaged 45.6 and 91.6 tokens in, 3.26 and 3.43 out.
+Ollama's own counts for the same 240 calls averaged 45.6 and 91.6 tokens in, 3.26 and 3.43 out. On a chatbot whose answers each took two model calls (a tool call, then the reply), verdict4j's 4058 and 4109 tokens in per answer matched Ollama's 4058.0 and 4109.4.
 
 - The price is in dollars per million tokens, as on the provider's pricing page; without it there's no cost line. Set both or neither.
 - The model keeps its class (it's a subclass proxy), so code that asks for an `OllamaChatModel` still gets one. Outside a comparison it works as it always does.
