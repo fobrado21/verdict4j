@@ -192,6 +192,7 @@ class ChatbotPromptTest {
   ```
 
 - Version methods can use injected beans; with `concurrency` above 1, mind that runs leave the test's thread.
+- The framework may retry where verdict4j doesn't. Spring AI retries a failed call up to 10 times, with waits growing to 3 minutes: with the model server down, a comparison stopped only after 22 minutes. Give the runs [a limit](#a-call-that-never-returns-from-040), or fewer retries in the framework's settings for tests.
 - Not yet: tokens, cost, latency, the response cache and the baseline from git count only calls through `PromptUnderTest`, so they don't reach a framework's own calls. Adapters for both frameworks are on the roadmap.
 
 ### A call that never returns (from 0.4.0)
