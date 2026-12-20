@@ -2,11 +2,14 @@ package io.github.fobrado21.verdict4j;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -16,6 +19,7 @@ import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -321,6 +325,123 @@ class RepeatedRunsTest {
         assertThrows(NullPointerException.class, () -> runs.score(null, scorer, scorer));
         assertThrows(NullPointerException.class, () -> runs.score(CASES, null, scorer));
         assertThrows(NullPointerException.class, () -> runs.score(CASES, scorer, null));
+    }
+
+    // A field trial's request hung, and the comparison waited on it for good: a run timeout turns
+    // that into an error that names the run.
+    @Test
+    void aRunThatTakesTooLongStopsTheComparisonAndNamesIt() {
+        CountDownLatch never = new CountDownLatch(1);
+        Thread caller = Thread.currentThread();
+        AtomicBoolean elsewhere = new AtomicBoolean();
+        Scorer.Body<String> hangsOnCaseThree = input -> {
+            elsewhere.compareAndSet(false, Thread.currentThread() != caller);
+            if (input.equals("3")) {
+                never.await();
+            }
+        };
+
+        RunFailedException failure = assertThrows(RunFailedException.class, () -> withTimeout(2, 1, 200)
+                .passFail(CASES, input -> { }, hangsOnCaseThree));
+
+        assertEquals("candidate run 1 of 2 for case 3 took longer than 200 ms, the run timeout, so the comparison "
+                + "stopped", failure.getMessage());
+        assertInstanceOf(InterruptedException.class, failure.getCause());
+        // At concurrency 1 runs stay on the caller's thread, where a transaction or MDC lives.
+        assertFalse(elsewhere.get(), "a run went to another thread");
+        assertFalse(Thread.interrupted(), "the timeout's interrupt outlived the run");
+        assertNoDeadlineThreadLeft();
+    }
+
+    // At concurrency 1 the interrupt lands on the caller's thread, which in JUnit runs the next test.
+    // Runs that end right about when the time is up race the timer: whichever wins, the flag must not
+    // be left set.
+    @Test
+    void theTimeoutNeverLeavesAnInterruptOnTheCallersThread() {
+        Random random = new Random(7);
+        int stopped = 0;
+        for (int i = 0; i < 300; i++) {
+            long spin = random.nextInt(2_000_000);
+            Scorer.Body<String> ignoresInterrupts = input -> {
+                long end = System.nanoTime() + spin;
+                while (System.nanoTime() < end) {
+                    Thread.onSpinWait();
+                }
+            };
+            try {
+                withTimeout(1, 1, 1).passFail(CASES.subList(0, 2), ignoresInterrupts, ignoresInterrupts);
+            } catch (RunFailedException e) {
+                assertTrue(e.getMessage().contains("took longer than 1 ms"), e.getMessage());
+                stopped++;
+            }
+            assertFalse(Thread.interrupted(), "left interrupted after round " + i);
+        }
+        assertTrue(stopped > 0, "no run ever took too long, so the race wasn't run");
+    }
+
+    // Trial 1's hang had two pool threads stuck in a call. One that ignores the interrupt still can't
+    // hold the comparison: the timer reports it.
+    @Test
+    void aRunThatIgnoresTheInterruptStillStopsAParallelComparison() {
+        AtomicBoolean release = new AtomicBoolean();
+        Scorer.Body<String> stuckOnCaseZero = input -> {
+            while (input.equals("0") && !release.get()) {
+                try {
+                    Thread.sleep(10);
+                } catch (InterruptedException ignored) {
+                    // like a blocking socket read, which an interrupt doesn't end
+                }
+            }
+        };
+        try {
+            RunFailedException failure = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> assertThrows(
+                    RunFailedException.class, () -> withTimeout(2, 2, 200).passFail(CASES, stuckOnCaseZero, input -> { })));
+
+            assertEquals("baseline run 1 of 2 for case 0 took longer than 200 ms, the run timeout, so the comparison "
+                    + "stopped", failure.getMessage());
+        } finally {
+            release.set(true);
+        }
+    }
+
+    @Test
+    void runsWithinTheTimeoutAreScoredAsUsual() {
+        PairedScores scores = withTimeout(3, 4, 10_000).passFail(CASES,
+                input -> { }, input -> check(Integer.parseInt(input) % 2 == 0));
+
+        assertTrue(Arrays.stream(scores.baseline()).allMatch(score -> score == 1));
+        assertEquals(10, Arrays.stream(scores.candidate()).filter(score -> score == 1).count());
+        assertNoDeadlineThreadLeft();
+    }
+
+    @Test
+    void theTimeoutReadsAsPeopleWriteIt() {
+        assertEquals("200 ms", RepeatedRuns.words(Duration.ofMillis(200)));
+        assertEquals("1500 ms", RepeatedRuns.words(Duration.ofMillis(1500)));
+        assertEquals("90 s", RepeatedRuns.words(Duration.ofSeconds(90)));
+        assertEquals("5 min", RepeatedRuns.words(Duration.ofMinutes(5)));
+        assertEquals("2 h", RepeatedRuns.words(Duration.ofHours(2)));
+    }
+
+    private static RepeatedRuns withTimeout(int runs, int concurrency, long millis) {
+        return new RepeatedRuns(runs, new PairedBootstrap(), concurrency, null, Duration.ofMillis(millis),
+                Duration.ofMillis(100));
+    }
+
+    private static void check(boolean passed) {
+        if (!passed) {
+            throw new AssertionError("odd");
+        }
+    }
+
+    // The timer is a daemon either way, but one per comparison mustn't pile up in a long test run.
+    private static void assertNoDeadlineThreadLeft() {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (Thread.getAllStackTraces().keySet().stream()
+                .anyMatch(thread -> thread.getName().startsWith("verdict4j-deadline-") && thread.isAlive())) {
+            assertTrue(System.nanoTime() < until, "a deadline thread is still alive");
+            Thread.onSpinWait();
+        }
     }
 
     @Test

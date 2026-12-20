@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -250,6 +251,23 @@ class ExperimentTest {
         assertThrows(NullPointerException.class, () -> Experiment.of(CASES).withBootstrap(null));
         assertThrows(NullPointerException.class, () -> Experiment.of(CASES).compare("a", "b", null));
         assertThrows(NullPointerException.class, () -> Experiment.of(CASES).compare(null, "b", (c, v) -> { }));
+        assertThrows(NullPointerException.class, () -> Experiment.of(CASES).withRunTimeout(null));
+        assertThrows(IllegalArgumentException.class, () -> Experiment.of(CASES).withRunTimeout(Duration.ZERO));
+        assertThrows(IllegalArgumentException.class, () -> Experiment.of(CASES).withRunTimeout(Duration.ofNanos(999_999)));
+    }
+
+    @Test
+    void aRunTimeoutStopsTheComparisonInsteadOfScoringIt() {
+        RunFailedException failure = assertThrows(RunFailedException.class, () -> Experiment.of(CASES).withRuns(1)
+                .withRunTimeout(Duration.ofMillis(100))
+                .compare("old", "new", (c, version) -> {
+                    if (version.equals("new") && c.id().equals("c-2")) {
+                        Thread.sleep(60_000);
+                    }
+                }));
+
+        assertEquals("candidate run 1 of 1 for case \"c-2\" took longer than 100 ms, the run timeout, so the "
+                + "comparison stopped", failure.getMessage());
     }
 
     private static List<Case> cases(int count) {

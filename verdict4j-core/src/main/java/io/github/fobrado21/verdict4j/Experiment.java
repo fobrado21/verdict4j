@@ -1,5 +1,6 @@
 package io.github.fobrado21.verdict4j;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -32,13 +33,16 @@ public final class Experiment {
     private final int concurrency;
     private final PairedBootstrap bootstrap;
     private final ResponseCache cache;
+    private final Duration runTimeout;
 
-    private Experiment(List<Case> cases, int runs, int concurrency, PairedBootstrap bootstrap, ResponseCache cache) {
+    private Experiment(List<Case> cases, int runs, int concurrency, PairedBootstrap bootstrap, ResponseCache cache,
+            Duration runTimeout) {
         this.cases = cases;
         this.runs = runs;
         this.concurrency = concurrency;
         this.bootstrap = bootstrap;
         this.cache = cache;
+        this.runTimeout = runTimeout;
     }
 
     /**
@@ -57,7 +61,7 @@ public final class Experiment {
                 throw new IllegalArgumentException("two cases have the id \"" + c.id() + "\"");
             }
         }
-        return new Experiment(copy, DEFAULT_RUNS, 1, new PairedBootstrap(), null);
+        return new Experiment(copy, DEFAULT_RUNS, 1, new PairedBootstrap(), null, null);
     }
 
     /** How many times each case runs on each version. The default is 5. */
@@ -65,7 +69,7 @@ public final class Experiment {
         if (runs < 1) {
             throw new IllegalArgumentException("runs must be at least 1, got " + runs);
         }
-        return new Experiment(cases, runs, concurrency, bootstrap, cache);
+        return new Experiment(cases, runs, concurrency, bootstrap, cache, runTimeout);
     }
 
     /**
@@ -82,12 +86,12 @@ public final class Experiment {
         if (concurrency < 1) {
             throw new IllegalArgumentException("concurrency must be at least 1, got " + concurrency);
         }
-        return new Experiment(cases, runs, concurrency, bootstrap, cache);
+        return new Experiment(cases, runs, concurrency, bootstrap, cache, runTimeout);
     }
 
     /** The statistics settings: resamples, confidence level and seed. */
     public Experiment withBootstrap(PairedBootstrap bootstrap) {
-        return new Experiment(cases, runs, concurrency, Objects.requireNonNull(bootstrap, "bootstrap"), cache);
+        return new Experiment(cases, runs, concurrency, Objects.requireNonNull(bootstrap, "bootstrap"), cache, runTimeout);
     }
 
     /**
@@ -97,7 +101,30 @@ public final class Experiment {
      * by default; see {@link ResponseCache}.
      */
     public Experiment withCache(ResponseCache cache) {
-        return new Experiment(cases, runs, concurrency, bootstrap, Objects.requireNonNull(cache, "cache"));
+        return new Experiment(cases, runs, concurrency, bootstrap, Objects.requireNonNull(cache, "cache"), runTimeout);
+    }
+
+    /**
+     * Stops the comparison with a {@link RunFailedException} that names the run when one takes longer
+     * than {@code limit}, instead of waiting on it: a call that never returns would otherwise hold
+     * the comparison, and the build, until something else gives up. Off by default. Set it well
+     * above a slow run, since it guards against hangs, not slowness: a run that took too long stops
+     * the comparison, and never counts as failed, which would make the slower side look worse.
+     *
+     * <p>The run is interrupted. At concurrency 1 it is on the caller's thread, so the comparison
+     * ends once the run gives way to the interrupt, as Java's {@code HttpClient} and most blocking
+     * waits do; a call that ignores interrupts holds on until it returns. Above 1 the comparison
+     * ends at once, after waiting up to 10 seconds for the runs it interrupted, and a run that
+     * ignores the interrupt is left to finish on its own daemon thread.
+     *
+     * @throws IllegalArgumentException if {@code limit} is under a millisecond
+     */
+    public Experiment withRunTimeout(Duration limit) {
+        Objects.requireNonNull(limit, "limit");
+        if (limit.compareTo(Duration.ofMillis(1)) < 0) {
+            throw new IllegalArgumentException("the run timeout must be at least 1 ms, got " + limit);
+        }
+        return new Experiment(cases, runs, concurrency, bootstrap, cache, limit);
     }
 
     /**
@@ -109,7 +136,7 @@ public final class Experiment {
         Objects.requireNonNull(baseline, "baseline");
         Objects.requireNonNull(candidate, "candidate");
         Objects.requireNonNull(run, "run");
-        PairedScores scores = new RepeatedRuns(runs, bootstrap, concurrency, cache)
+        PairedScores scores = repeatedRuns()
                 .passFail(cases, c -> run.run(c, baseline), c -> run.run(c, candidate));
         return result(scores, false);
     }
@@ -126,9 +153,13 @@ public final class Experiment {
         Objects.requireNonNull(baseline, "baseline");
         Objects.requireNonNull(candidate, "candidate");
         Objects.requireNonNull(score, "score");
-        PairedScores scores = new RepeatedRuns(runs, bootstrap, concurrency, cache)
+        PairedScores scores = repeatedRuns()
                 .score(cases, c -> score.score(c, baseline), c -> score.score(c, candidate));
         return result(scores, true);
+    }
+
+    private RepeatedRuns repeatedRuns() {
+        return new RepeatedRuns(runs, bootstrap, concurrency, cache, runTimeout, RepeatedRuns.STOP_WAIT);
     }
 
     private ExperimentResult result(PairedScores scores, boolean scored) {

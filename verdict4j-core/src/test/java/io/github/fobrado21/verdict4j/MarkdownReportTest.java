@@ -94,11 +94,29 @@ class MarkdownReportTest {
         assertTrue(markdown.contains("""
                 Cases that got worse, most first:
 
-                | Case | Baseline | Candidate | Why the candidate failed (first time) |
-                |---|---:|---:|---|
-                | `c-1` | 2/2 | 0/2 | `expected the answer to contain "order 1". Answer: "Sorry."` |
+                | Case | Baseline | Candidate | Why the baseline failed (first time) | Why the candidate failed (first time) |
+                |---|---:|---:|---|---|
+                | `c-1` | 2/2 | 0/2 |  | `expected the answer to contain "order 1". Answer: "Sorry."` |
                 """), markdown);
         assertEquals(1, count(markdown, "Cases that got worse"), "only the worse comparison lists them");
+    }
+
+    // A field trial's candidate won, and nothing in the report said why the baseline had failed:
+    // under "better", that's what the change fixed.
+    @Test
+    void listsTheCasesThatGotBetterWithWhyTheBaselineFailed() {
+        String markdown = MarkdownReport.render(Map.of("Orders.better", better(), "Orders.same", same()));
+
+        assertTrue(markdown.contains("""
+                Cases that got better, most first:
+
+                | Case | Baseline | Candidate | Why the baseline failed (first time) | Why the candidate failed (first time) |
+                |---|---:|---:|---|---|
+                | `c-1` | 0/3 | 3/3 | `odd cases fail on the old version` |  |
+                | `c-3` | 0/3 | 3/3 | `odd cases fail on the old version` |  |
+                """), markdown);
+        assertEquals(1, count(markdown, "Cases that got better"), "only the better comparison lists them");
+        assertEquals(0, count(markdown, "Cases that got worse"), markdown);
     }
 
     @Test
@@ -109,12 +127,13 @@ class MarkdownReportTest {
                 <details>
                 <summary>All 20 cases</summary>
 
-                | Case | Baseline | Candidate | Why the candidate failed (first time) |
-                |---|---:|---:|---|
-                | `c-0` | 3/3 | 3/3 |  |
-                | `c-1` | 0/3 | 3/3 |  |
+                | Case | Baseline | Candidate | Why the baseline failed (first time) | Why the candidate failed (first time) |
+                |---|---:|---:|---|---|
+                | `c-0` | 3/3 | 3/3 |  |  |
+                | `c-1` | 0/3 | 3/3 | `odd cases fail on the old version` |  |
                 """), markdown);
-        assertTrue(markdown.contains("| `c-19` | 0/3 | 3/3 |  |\n\n</details>\n"), markdown);
+        assertTrue(markdown.contains("| `c-19` | 0/3 | 3/3 | `odd cases fail on the old version` |  |\n\n</details>\n"),
+                markdown);
     }
 
     // The report quotes model answers, which nobody controls, and Phase 3 posts it on pull requests.
@@ -134,9 +153,9 @@ class MarkdownReportTest {
         String markdown = MarkdownReport.render(Map.of("Orders.nasty", result));
 
         String row = markdown.lines().filter(line -> line.startsWith("| `c-5` |")).findFirst().orElseThrow();
-        assertEquals("| `c-5` | 1/1 | 0/1 | ``<img src=x onerror=alert(1)> [click](http://evil.example) @someone #1 "
+        assertEquals("| `c-5` | 1/1 | 0/1 |  | ``<img src=x onerror=alert(1)> [click](http://evil.example) @someone #1 "
                 + "a@b.example `code` \\| pipe new line`` |", row);
-        assertEquals(5, unescapedPipes(row), row);
+        assertEquals(6, unescapedPipes(row), row);
     }
 
     @Test
@@ -170,7 +189,7 @@ class MarkdownReportTest {
         String row = MarkdownReport.render(Map.of("A.long", result)).lines()
                 .filter(line -> line.startsWith("| `c-5` |")).findFirst().orElseThrow();
 
-        assertEquals("| `c-5` | 1/1 | 0/1 | `" + "x".repeat(300) + "…` |", row);
+        assertEquals("| `c-5` | 1/1 | 0/1 |  | `" + "x".repeat(300) + "…` |", row);
     }
 
     // Same numbers and wording as the summary. Dollars are escaped: on GitHub two of them in one

@@ -168,13 +168,32 @@ class GoalsTest {
     // Without the prepare goal, a comparison renamed since an earlier build, or left out with
     // -Dtest, would still be counted.
     @Test
-    void reportRefusesResultsThatWerentClearedWhenTheBuildStarted() throws Exception {
+    void aGateRefusesResultsThatWerentClearedWhenTheBuildStarted() throws Exception {
         Results.write(results(), Results.compared(Orders.class, "worse", worse(), null));
+        ReportMojo report = report();
+        report.failOn = "worse";
 
-        MojoExecutionException e = assertThrows(MojoExecutionException.class, () -> report().execute());
+        MojoExecutionException e = assertThrows(MojoExecutionException.class, report::execute);
 
         assertEquals("the results in " + results() + " weren't cleared when the build started, so comparisons from "
                 + "an earlier build could be counted: add the prepare goal to the execution, beside report", e.getMessage());
+    }
+
+    // Without a gate, nobody asked verdict4j to fail the build, so its own trouble doesn't: it warns,
+    // and the report says why there are no verdicts rather than show an earlier build's.
+    @Test
+    void withoutAGateResultsThatWerentClearedAreAWarning() throws Exception {
+        Results.write(results(), Results.compared(Orders.class, "worse", worse(), null));
+
+        report().execute();
+
+        String problem = "the results in " + results() + " weren't cleared when the build started, so comparisons "
+                + "from an earlier build could be counted: add the prepare goal to the execution, beside report";
+        assertEquals(List.of(problem + ". No verdict is reported, and the build goes on, since failOn isn't set"), warned);
+        assertEquals("# verdict4j report\n\n> **Warning:** no verdicts here, because verdict4j couldn't use the results "
+                + "its tests left: `" + problem + "`\n", Files.readString(project.resolve("target/verdict4j/report.md")));
+        assertEquals("> **Warning:** no verdicts here, because verdict4j couldn't use the results its tests left: `"
+                + problem + "`\n", Files.readString(project.resolve("target/verdict4j/summary.md")));
     }
 
     // -DskipTests, or no comparison at all: nothing to report, nothing to fail.
@@ -203,14 +222,49 @@ class GoalsTest {
     }
 
     @Test
-    void aResultsFileThatDoesntReadStopsTheReport() throws Exception {
+    void aResultsFileThatDoesntReadFailsAGate() throws Exception {
         prepare().execute();
         Files.writeString(results().resolve("broken.json"), "{");
+        ReportMojo report = report();
+        report.failOn = "worse";
 
-        MojoExecutionException e = assertThrows(MojoExecutionException.class, () -> report().execute());
+        MojoExecutionException e = assertThrows(MojoExecutionException.class, report::execute);
 
         assertTrue(e.getMessage().startsWith("couldn't read the results file " + results().resolve("broken.json")),
                 e.getMessage());
+    }
+
+    @Test
+    void withoutAGateAResultsFileThatDoesntReadIsAWarning() throws Exception {
+        prepare().execute();
+        Results.write(results(), Results.compared(Orders.class, "better", better(), null));
+        Files.writeString(results().resolve("broken.json"), "{");
+
+        report().execute();
+
+        assertTrue(warned.get(0).startsWith("couldn't read the results file " + results().resolve("broken.json")),
+                warned.toString());
+        String summary = Files.readString(project.resolve("target/verdict4j/summary.md"));
+        assertTrue(summary.startsWith("> **Warning:** no verdicts here"), summary);
+        assertFalse(summary.contains("Orders.better"), summary);
+    }
+
+    @Test
+    void aReportThatCantBeWrittenFailsOnlyAGate() throws Exception {
+        prepare().execute();
+        Results.write(results(), Results.compared(Orders.class, "better", better(), null));
+        Path aFile = Files.writeString(project.resolve("a-file"), "not a folder");
+        ReportMojo report = report();
+        report.reportFile = aFile.resolve("report.md").toString();
+
+        report.execute();
+
+        assertTrue(warned.get(0).startsWith("couldn't write the report to " + aFile.resolve("report.md")), warned.toString());
+        assertTrue(Files.exists(project.resolve("target/verdict4j/summary.md")));
+
+        report.failOn = "worse";
+        MojoExecutionException e = assertThrows(MojoExecutionException.class, report::execute);
+        assertTrue(e.getMessage().startsWith("couldn't write the report to "), e.getMessage());
     }
 
     @Test

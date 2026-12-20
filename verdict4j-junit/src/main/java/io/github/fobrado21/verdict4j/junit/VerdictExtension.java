@@ -17,9 +17,14 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.extension.ExtensionConfigurationException;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -45,14 +50,18 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
 
     /** JUnit configuration parameter: where the Markdown report goes; empty turns it off. */
     static final String REPORT_FILE = "verdict4j.report.file";
-    static final String DEFAULT_REPORT_FILE = "target/verdict4j/report.md";
 
     /**
      * JUnit configuration parameter: where each comparison's results file goes, for the Maven plugin
      * to gather; empty turns them off.
      */
     static final String RESULTS_DIR = "verdict4j.results.dir";
-    static final String DEFAULT_RESULTS_DIR = "target/verdict4j/results";
+
+    /**
+     * A system property Gradle sets in its test JVMs. Their output belongs in {@code build}: a
+     * {@code target} directory there is a stray one, which a Gradle project's .gitignore doesn't cover.
+     */
+    static final String GRADLE_WORKER = "org.gradle.test.worker";
 
     /**
      * JUnit configuration parameter: "memory" (the default) keeps answers for the test run, "disk" also
@@ -77,6 +86,15 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
      * higher one, such as 0.99, raises fewer false alarms and catches fewer real changes.
      */
     static final String LEVEL = "verdict4j.level";
+
+    /**
+     * JUnit configuration parameter: how long a run may take, such as "5 m", before it stops the
+     * comparison instead of holding up the build. No limit by default.
+     */
+    static final String RUN_TIMEOUT = "verdict4j.run.timeout";
+
+    private static final Pattern DURATION =
+            Pattern.compile("([1-9][0-9]{0,8}) ?(ms|s|min|m|h)", Pattern.CASE_INSENSITIVE);
 
     /** JUnit configuration parameter: the directory of a "disk" cache. */
     static final String CACHE_DIR = "verdict4j.cache.dir";
@@ -141,6 +159,7 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
             }
             List<Case> cases = cases(testClass, settings.get().value());
             PairedBootstrap bootstrap = bootstrap(context);
+            Optional<Duration> runTimeout = runTimeout(context.getConfigurationParameter(RUN_TIMEOUT));
 
             Experiment experiment;
             try {
@@ -155,6 +174,9 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
             }
             if (bootstrap != null) {
                 experiment = experiment.withBootstrap(bootstrap);
+            }
+            if (runTimeout.isPresent()) {
+                experiment = experiment.withRunTimeout(runTimeout.get());
             }
             ExperimentResult result;
             try {
@@ -182,7 +204,8 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
                     + (baselineFrom == null ? "" : ", baseline from " + baselineFrom) + "\n"
                     + summary.lines().map(line -> "  " + line).collect(Collectors.joining("\n")));
             recorded = true;
-            record(context, Results.compared(testClass, method.getName(), result, baselineFrom));
+            String from = baselineFrom;
+            record(context, testClass, method, () -> Results.compared(testClass, method.getName(), result, from));
 
             if (result.everyRunFailed()) {
                 throw new AssertionError("every run failed on both sides, so the test itself is probably broken\n" + summary);
@@ -192,11 +215,13 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
                 throw new AssertionError("the verdict is \"" + words(verdict) + "\", which this test fails on\n" + summary);
             }
         } catch (TestAbortedException e) {
-            record(context, Results.skipped(testClass, method.getName(), reason(e), baselineFrom));
+            String from = baselineFrom;
+            record(context, testClass, method, () -> Results.skipped(testClass, method.getName(), reason(e), from));
             throw e;
         } catch (Throwable e) {
             if (!recorded) {
-                record(context, Results.stopped(testClass, method.getName(), reason(e), baselineFrom));
+                String from = baselineFrom;
+                record(context, testClass, method, () -> Results.stopped(testClass, method.getName(), reason(e), from));
             }
             throw e;
         }
@@ -213,9 +238,20 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         return message.length() <= 2_000 ? message : message.substring(0, 2_000) + "…";
     }
 
-    // The run's report and this comparison's results file. Neither may fail a comparison that
-    // worked: a report or a file that can't be written is a warning.
-    private static void record(ExtensionContext context, Results.Entry entry) {
+    // The run's report and this comparison's results file. They're verdict4j's own bookkeeping, so
+    // nothing in them may fail a comparison that worked, or take the place of the exception a test
+    // failed with: whatever goes wrong, even building the entry, or a jar of another verdict4j
+    // version (a LinkageError), is a warning.
+    private static void record(ExtensionContext context, Class<?> testClass, Method method,
+            Supplier<Results.Entry> entryOf) {
+        Results.Entry entry;
+        try {
+            entry = entryOf.get();
+        } catch (RuntimeException | LinkageError e) {
+            System.err.println("verdict4j: couldn't record " + testClass.getSimpleName() + "." + method.getName()
+                    + " in the report or its results file: " + e);
+            return;
+        }
         try {
             Optional<Path> file = reportFile(context.getConfigurationParameter(REPORT_FILE));
             if (file.isPresent()) {
@@ -223,14 +259,14 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
                         .getOrComputeIfAbsent(RunReport.class.getName(), key -> new RunReport(file.get()), RunReport.class)
                         .add(entry);
             }
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | LinkageError e) {
             System.err.println("verdict4j: couldn't write the report: " + e);
         }
         Optional<Path> results = resultsDir(context.getConfigurationParameter(RESULTS_DIR));
         if (results.isPresent()) {
             try {
                 Results.write(results.get(), entry);
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | RuntimeException | LinkageError e) {
                 System.err.println("verdict4j: couldn't write the results file of " + entry.simpleName() + "."
                         + entry.method() + " to " + results.get().toAbsolutePath() + ": " + e);
             }
@@ -285,14 +321,51 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         }
     }
 
+    // A unit is required: a bare "300" could be meant as seconds or as milliseconds.
+    static Optional<Duration> runTimeout(Optional<String> setting) {
+        String value = setting.map(String::trim).orElse("");
+        if (value.isEmpty()) {
+            return Optional.empty();
+        }
+        Matcher matcher = DURATION.matcher(value);
+        if (!matcher.matches()) {
+            throw new ExtensionConfigurationException(RUN_TIMEOUT + " must be a whole number and a unit, ms, s, "
+                    + "m (or min) or h, such as \"90 s\" or \"5 m\"; got \"" + value + "\"");
+        }
+        long amount = Long.parseLong(matcher.group(1));
+        return Optional.of(switch (matcher.group(2).toLowerCase(Locale.ROOT)) {
+            case "ms" -> Duration.ofMillis(amount);
+            case "s" -> Duration.ofSeconds(amount);
+            case "m", "min" -> Duration.ofMinutes(amount);
+            default -> Duration.ofHours(amount);
+        });
+    }
+
     static Optional<Path> reportFile(Optional<String> setting) {
-        String value = setting.orElse(DEFAULT_REPORT_FILE).trim();
+        return reportFile(setting, underGradle());
+    }
+
+    static Optional<Path> reportFile(Optional<String> setting, boolean gradle) {
+        String value = setting.orElse(outputDir(gradle) + "/report.md").trim();
         return value.isEmpty() ? Optional.empty() : Optional.of(Path.of(value));
     }
 
     static Optional<Path> resultsDir(Optional<String> setting) {
-        String value = setting.orElse(DEFAULT_RESULTS_DIR).trim();
+        return resultsDir(setting, underGradle());
+    }
+
+    static Optional<Path> resultsDir(Optional<String> setting, boolean gradle) {
+        String value = setting.orElse(outputDir(gradle) + "/results").trim();
         return value.isEmpty() ? Optional.empty() : Optional.of(Path.of(value));
+    }
+
+    // Relative to the test JVM's working directory, which both Maven and Gradle set to the module's.
+    private static String outputDir(boolean gradle) {
+        return gradle ? "build/verdict4j" : "target/verdict4j";
+    }
+
+    private static boolean underGradle() {
+        return System.getProperty(GRADLE_WORKER) != null;
     }
 
     private static String words(Verdict verdict) {

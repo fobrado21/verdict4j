@@ -91,6 +91,8 @@ public final class Results {
 
         String renderSummary(Collection<Entry> entries);
 
+        String renderProblem(String problem, boolean full);
+
         String line(Entry entry);
     }
 
@@ -150,6 +152,14 @@ public final class Results {
      */
     public static String renderSummary(Collection<Entry> entries) {
         return access().renderSummary(entries);
+    }
+
+    /**
+     * A report with no verdicts in it, saying why: the results couldn't be used. With {@code full},
+     * it has the report's title; without, it stands for the summary.
+     */
+    public static String renderProblem(String problem, boolean full) {
+        return access().renderProblem(Objects.requireNonNull(problem, "problem"), full);
     }
 
     /** One line of plain text for a build log: the verdict and its numbers, or why there's none. */

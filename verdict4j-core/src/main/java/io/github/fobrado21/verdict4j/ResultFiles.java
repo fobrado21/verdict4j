@@ -94,6 +94,11 @@ final class ResultFiles implements Results.Access {
     }
 
     @Override
+    public String renderProblem(String problem, boolean full) {
+        return MarkdownReport.renderProblem(problem, full);
+    }
+
+    @Override
     public String line(Entry entry) {
         return switch (entry.outcome()) {
             case COMPARED -> {

@@ -71,16 +71,25 @@ public class ReportMojo extends AbstractMojo {
     public void execute() throws MojoExecutionException, MojoFailureException {
         Set<Verdict> failing = verdicts(failOn);
         Path directory = ResultsDirectory.resolve(basedir, resultsDirectory);
+        // Without a gate verdict4j only reports, so trouble of its own (a results file that doesn't
+        // read, results an earlier build left, a report it can't write) is a warning: it never fails
+        // a build nobody asked it to gate. With one it fails it, since a comparison left out could be
+        // one that got worse.
+        boolean gate = !failing.isEmpty();
         List<Results.Entry> entries;
         try {
             entries = Results.read(directory);
-        } catch (IOException | IllegalStateException e) {
-            throw new MojoExecutionException(e.getMessage(), e);
+        } catch (IOException e) {
+            unusable(gate, "couldn't read " + directory + ": " + e, e);
+            return;
+        } catch (IllegalStateException e) {
+            unusable(gate, e.getMessage(), e);
+            return;
         }
         if (!entries.isEmpty() && !ResultsDirectory.prepared(directory)) {
-            throw new MojoExecutionException("the results in " + directory + " weren't cleared when the build "
-                    + "started, so comparisons from an earlier build could be counted: add the prepare goal to the "
-                    + "execution, beside report");
+            unusable(gate, "the results in " + directory + " weren't cleared when the build started, so comparisons "
+                    + "from an earlier build could be counted: add the prepare goal to the execution, beside report", null);
+            return;
         }
 
         Map<Results.Entry, String> titles = Results.titles(entries);
@@ -101,11 +110,11 @@ public class ReportMojo extends AbstractMojo {
             getLog().info(titles.get(entry) + ": " + Results.line(entry));
         }
 
-        Path report = write(reportFile, Results.render(sorted), "the report");
+        Path report = write(reportFile, Results.render(sorted), "the report", gate);
         if (report != null) {
             getLog().info("Report written to " + report);
         }
-        write(summaryFile, Results.renderSummary(sorted), "the report's summary");
+        write(summaryFile, Results.renderSummary(sorted), "the report's summary", gate);
 
         List<Results.Entry> failed = Results.failing(sorted, failing);
         if (!failed.isEmpty()) {
@@ -117,8 +126,25 @@ public class ReportMojo extends AbstractMojo {
         }
     }
 
-    /** Writes {@code text} to the file set, relative to the project's directory; none when it's empty. */
-    private Path write(String setting, String text, String what) throws MojoExecutionException {
+    /**
+     * Results that can't be used: with a gate, the build fails; without, a warning, and a report
+     * and summary that say why there are no verdicts, so nothing an earlier build wrote is taken
+     * for this one's.
+     */
+    private void unusable(boolean gate, String problem, Exception cause) throws MojoExecutionException {
+        if (gate) {
+            throw new MojoExecutionException(problem, cause);
+        }
+        getLog().warn(problem + ". No verdict is reported, and the build goes on, since failOn isn't set");
+        write(reportFile, Results.renderProblem(problem, true), "the report", false);
+        write(summaryFile, Results.renderProblem(problem, false), "the report's summary", false);
+    }
+
+    /**
+     * Writes {@code text} to the file set, relative to the project's directory; none when it's empty.
+     * A file that can't be written fails the build only with a gate.
+     */
+    private Path write(String setting, String text, String what, boolean gate) throws MojoExecutionException {
         if (setting == null || setting.isBlank()) {
             return null;
         }
@@ -131,7 +157,11 @@ public class ReportMojo extends AbstractMojo {
             }
             Files.writeString(file, text, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            throw new MojoExecutionException("couldn't write " + what + " to " + file + ": " + e, e);
+            if (gate) {
+                throw new MojoExecutionException("couldn't write " + what + " to " + file + ": " + e, e);
+            }
+            getLog().warn("couldn't write " + what + " to " + file + ": " + e);
+            return null;
         }
         return file;
     }

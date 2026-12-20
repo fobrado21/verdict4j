@@ -31,10 +31,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
  * a {@link Score}, and record into it. Either way the method returns {@code void}: JUnit never
  * runs a test method that returns a value. {@code @Cases} is already a {@code @Test}, so don't add one. {@code @BeforeEach}
  * and {@code @AfterEach} run once around all the runs, and every run shares one test instance.
- * Runs go one at a time unless {@link #concurrency()} says otherwise.
+ * Runs go one at a time unless {@link #concurrency()} says otherwise. The JUnit configuration
+ * parameter {@code verdict4j.run.timeout}, such as {@code 5 m}, stops a comparison whose run takes
+ * longer, instead of waiting on a call that never returns.
  *
  * <p>Every comparison in the run also goes into one Markdown report, {@code target/verdict4j/report.md}
- * by default. The JUnit configuration parameter {@code verdict4j.report.file} moves it, and an empty
+ * by default, or {@code build/verdict4j/report.md} when Gradle runs the tests. The JUnit
+ * configuration parameter {@code verdict4j.report.file} moves it, and an empty
  * value turns it off. The report covers one test JVM: with several (Surefire's {@code forkCount} above
  * 1, or {@code reuseForks=false}), it keeps only the last one's comparisons.
  */
