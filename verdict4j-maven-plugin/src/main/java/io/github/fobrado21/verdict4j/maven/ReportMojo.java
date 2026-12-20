@@ -34,6 +34,9 @@ public class ReportMojo extends AbstractMojo {
     @Parameter(defaultValue = "${project.basedir}", readonly = true, required = true)
     File basedir;
 
+    @Parameter(defaultValue = "${project.build.testOutputDirectory}", readonly = true)
+    File testClasses;
+
     /**
      * Where the tests write their results files, relative to the project's directory: the JUnit
      * extension's setting of the same name.
@@ -82,12 +85,13 @@ public class ReportMojo extends AbstractMojo {
 
         Map<Results.Entry, String> titles = Results.titles(entries);
         List<Results.Entry> sorted = entries.stream().sorted((a, b) -> titles.get(a).compareTo(titles.get(b))).toList();
-        if (sorted.isEmpty() && failing.isEmpty()) {
+        // Every comparison leaves a file, skipped or stopped ones too, so a gate that finds none
+        // where tests ran is most likely looking where they didn't write. Not an error: a module can
+        // have no comparisons at all. Where no test was compiled, an aggregator's POM say, it's sure.
+        boolean testsRan = testClasses != null && testClasses.isDirectory();
+        if (sorted.isEmpty() && (failing.isEmpty() || !testsRan)) {
             getLog().info("No comparison left a results file in " + directory);
         } else if (sorted.isEmpty()) {
-            // Every comparison leaves a file, skipped or stopped ones too, so a gate that finds none
-            // is most likely looking where the tests didn't write. Not an error: a module can have
-            // no comparisons at all.
             getLog().warn("No comparison left a results file in " + directory + ", so failOn has nothing to check. "
                     + "If tests ran, they wrote elsewhere: set verdict4j.results.dir where both the tests and the "
                     + "plugin read it (-D on the command line), and keep the tests' working directory and the build "

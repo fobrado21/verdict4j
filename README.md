@@ -78,9 +78,9 @@ If no case varied between runs, as happens with a model that answers the same wa
 
 A Markdown report of every comparison in the run goes to `target/verdict4j/report.md`: an overview table, then each comparison with its cases. Whatever the model wrote is shown as code, so an answer can't add a link, an image, HTML or a GitHub mention to the page. Set `verdict4j.report.file` in `src/test/resources/junit-platform.properties` to move it, or to an empty value to turn it off. Without JUnit, `MarkdownReport.render(results)` gives the same text.
 
-From 0.3.0 (not yet released), the report also lists the comparisons that stopped before a verdict (a failed model call, say) with the error, and those that were skipped with the reason.
+From 0.3.0, the report also lists the comparisons that stopped before a verdict (a failed model call, say) with the error, and those that were skipped with the reason.
 
-The report covers one test JVM. Maven and Gradle use one by default, but with Surefire's `forkCount` above 1 or `reuseForks=false`, each JVM rewrites the file and only the last one's comparisons are left in it. From 0.3.0, each comparison also leaves a results file in `target/verdict4j/results`, which [the Maven plugin](#one-report-for-the-whole-build-and-a-gate-from-030-not-yet-released) gathers into one report; set `verdict4j.results.dir` to move them, or to an empty value to turn them off.
+The report covers one test JVM. Maven and Gradle use one by default, but with Surefire's `forkCount` above 1 or `reuseForks=false`, each JVM rewrites the file and only the last one's comparisons are left in it. From 0.3.0, each comparison also leaves a results file in `target/verdict4j/results`, which [the Maven plugin](#one-report-for-the-whole-build-and-a-gate-from-030) gathers into one report; set `verdict4j.results.dir` to move them, or to an empty value to turn them off.
 
 By default the verdict is reported and the test passes. `@Cases(value = "...", failOn = Verdict.WORSE)` makes a confident regression fail it. Expect the occasional false alarm: with no real change and 40 cases, about 1 test in 30 still comes out "worse".
 
@@ -241,7 +241,7 @@ void tone(Case c, PromptUnderTest reply, Score score) {
 - Its calls are reported on that line, with their cost when the judge's model has a price, and never on a version's bill.
 - A judge on the same local GPU as the versions makes the server swap models between calls; give it its own server or a hosted model for long runs.
 
-### Compared with a git branch (from 0.3.0, not yet released)
+### Compared with a git branch (from 0.3.0)
 
 Leave out `@Baseline`, and a test compares its `@Candidate` with itself as it was on a git branch: the prompt files it reads through `PromptUnderTest.fromResource` are taken from that branch, and everything else stays as it is. The same check scores the old prompt and the new one, in one paired run.
 
@@ -279,14 +279,14 @@ verdict4j: SupportReplyTest.repeatsTheOrderNumber, baseline from origin/main at 
 - If no file the candidate reads changed since the branch, the test is skipped and makes no call, so a pull request that doesn't touch a prompt costs nothing and can't raise a false alarm.
 - A prompt file that's new since the branch has nothing to compare with, so its test is skipped too.
 - The files come from where your branch left the base branch, so changes made on the base branch since then aren't counted as yours. In a pull request's merge commit, which is what CI checks out, that's the base branch's latest commit.
-- In CI, the [GitHub actions below](#on-a-pull-request-from-030-not-yet-released) find the base for you. By hand: a pull request's checkout is the merge commit GitHub made, one commit deep. With `fetch-depth: 2`, `-Dverdict4j.baseline.ref=HEAD^1` is the base branch as that merge commit has it. Fetching the branch by name (`git fetch --depth 1 origin main:refs/remotes/origin/main`; plain `git fetch origin main` doesn't make `origin/main` in such a clone) gets its latest commit, which may have moved on: a prompt edited there since would count as yours, reversed. A ref the clone hasn't got fails before any call, and says so.
+- In CI, the [GitHub actions below](#on-a-pull-request-from-030) find the base for you. By hand: a pull request's checkout is the merge commit GitHub made, one commit deep. With `fetch-depth: 2`, `-Dverdict4j.baseline.ref=HEAD^1` is the base branch as that merge commit has it. Fetching the branch by name (`git fetch --depth 1 origin main:refs/remotes/origin/main`; plain `git fetch origin main` doesn't make `origin/main` in such a clone) gets its latest commit, which may have moved on: a prompt edited there since would count as yours, reversed. A ref the clone hasn't got fails before any call, and says so.
 - Without `verdict4j.baseline.ref`, a test with no `@Baseline` is a configuration error that names both fixes.
 - Read the prompt inside the `@Candidate` method. One read beforehand and kept in a field would be the same text in both versions, so that's refused rather than run.
 - Only files read through `PromptUnderTest.fromResource` come from the branch. A change in code, such as a new model in Java, or a prompt your own pipeline loads (a Spring AI or LangChain4j template, say), needs `@Baseline` and `@Candidate`, as before.
 - Files are found in `src/test/resources`, then `src/main/resources`, relative to the current directory. Set `verdict4j.resource.dirs` if yours are elsewhere, and `verdict4j.baseline.dir` if tests don't run from the module's directory.
 - Without JUnit: `GitBaseline.of("origin/main").versions(() -> current())` gives both versions, and which files changed.
 
-### One report for the whole build, and a gate (from 0.3.0, not yet released)
+### One report for the whole build, and a gate (from 0.3.0)
 
 With Surefire's `forkCount` above 1, each test JVM writes its own report. The Maven plugin gathers them all into one, and can fail the build on the verdicts you choose:
 
@@ -329,6 +329,7 @@ The sample's three comparisons, run in two test JVMs:
 - Don't also put `failOn` on `@Cases` for the same purpose: a failed test stops Maven before `verify`, so the report goal doesn't run. `mvn verdict4j:report` afterwards still writes the report, from the results files.
 - The tests and the plugin must look in the same place. Both default to `target/verdict4j/results` under the module. If you move it, use `-Dverdict4j.results.dir=...`, which both read; a line in `junit-platform.properties` reaches only the tests. With `failOn` set and no results found, the plugin warns instead of passing quietly.
 - The gate runs at `verify`, so in CI run `./mvnw verify`, not `test`.
+- In a multi-module build, put `failOn` only in the modules that have comparisons: a module with other tests but none of them warns that `failOn` has nothing to check.
 - It needs Maven 3.9 or newer.
 
 How often the gate goes red with no real change, measured on the fake model (2,000 simulated builds, five seeds):
@@ -343,7 +344,7 @@ How often the gate goes red with no real change, measured on the fake model (2,0
 - The range covers checks that look at unrelated things in an answer (the high end) and checks that partly agree.
 - Set `verdict4j.level=0.99` (in `junit-platform.properties`, or `-D`) for stronger evidence from every comparison: 10 comparisons then go red 4–8% of the time instead of 16–29%. The cost is real changes caught less often: a 10-point drop on 40 cases is called "worse" 41% of the time instead of 64%, a 5-point drop on 200 cases 50% instead of 74%. No setting catches everything: at the usual level, a 5-point drop on 40 cases comes out "worse" only 23% of the time.
 
-### On a pull request (from 0.3.0, not yet released)
+### On a pull request (from 0.3.0)
 
 Two GitHub actions, around your own build: one finds what to compare with, the other posts the verdicts on the pull request.
 
@@ -401,7 +402,7 @@ verdict4j is on Maven Central. Import the BOM once, then add the modules you nee
     <dependency>
       <groupId>io.github.fobrado21</groupId>
       <artifactId>verdict4j-bom</artifactId>
-      <version>0.2.0</version>
+      <version>0.3.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -435,12 +436,14 @@ For OpenAI, add `verdict4j-openai` and the OpenAI SDK, unless your project alrea
 
 It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. verdict4j never changes the versions your application runs with: the core has no dependencies, and the extension and the OpenAI provider use the JUnit and the SDK you already have. The provider runs on OpenAI SDK 3.x to 5.x.
 
+The Maven plugin is declared on its own, with the same version: see [One report for the whole build](#one-report-for-the-whole-build-and-a-gate-from-030).
+
 ## Roadmap
 
 - **0.1.0, released:** case files, repeated runs (in parallel if you like), exact checks, the paired comparison and its verdict, the JUnit extension, a Markdown report, a fake model and an OpenAI provider.
 - **0.2.0, released:** tokens, latency and cost per answer, each with an interval; a response cache, in memory for one test run or on disk between runs, so the baseline isn't paid for twice; scores instead of pass or fail; a blind AI judge for qualities like tone, with a check of how consistent the judge is.
-- **Next, CI (on `main`):** the baseline from a git branch; a Maven plugin that gathers every test JVM's results into one report and gates the build; GitHub actions that post the verdicts on the pull request.
-- **Smarter runs:** how many more cases would settle a "can't tell yet"; stopping early once the answer is clear; a budget cap.
+- **0.3.0, released:** a prompt compared with itself on the pull request's base branch, skipped when it didn't change; a Maven plugin that gathers every test JVM's results into one report and can fail the build on the verdicts you choose; GitHub actions that post the verdicts on the pull request.
+- **Next, smarter runs:** how many more cases would settle a "can't tell yet"; stopping early once the answer is clear; a budget cap.
 - **Reach:** more providers, Spring AI and LangChain4j adapters, a Gradle plugin.
 - **History:** quality, cost and latency over time, on a static dashboard.
 

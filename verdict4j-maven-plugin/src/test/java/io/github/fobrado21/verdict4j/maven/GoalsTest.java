@@ -143,6 +143,18 @@ class GoalsTest {
         assertTrue(Files.readString(project.resolve("target/verdict4j/report.md")).contains("| `Orders.worse` |"));
     }
 
+    // A parent POM in a multi-module build compiles no tests: nothing is amiss there.
+    @Test
+    void aGateWhereNoTestWasCompiledDoesntWarn() throws Exception {
+        ReportMojo report = report();
+        report.failOn = "worse";
+
+        report.execute();
+
+        assertEquals(List.of(), warned);
+        assertEquals("No comparison left a results file in " + results(), logged.get(0));
+    }
+
     @Test
     void failOnNamesVerdictsInAnyCase() throws Exception {
         assertEquals(EnumSet.of(Verdict.WORSE, Verdict.CANT_TELL), ReportMojo.verdicts(" WORSE, cant_tell ,"));
@@ -181,6 +193,7 @@ class GoalsTest {
     void aGateThatFindsNoResultsWarns() throws Exception {
         ReportMojo report = report();
         report.failOn = "worse";
+        Files.createDirectories(project.resolve("target/test-classes"));
 
         report.execute();
 
@@ -254,6 +267,7 @@ class GoalsTest {
         report.resultsDirectory = results().toString();
         report.reportFile = project.resolve("target/verdict4j/report.md").toString();
         report.summaryFile = project.resolve("target/verdict4j/summary.md").toString();
+        report.testClasses = project.resolve("target/test-classes").toFile();
         report.setLog(log());
         return report;
     }

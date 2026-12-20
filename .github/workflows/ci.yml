@@ -53,12 +53,11 @@ jobs:
       - run: ./mvnw -B -ntp surefire:test -pl verdict4j-openai -Djunit.version=${{ matrix.junit }} -Dopenai.version=${{ matrix.openai }}
       # The sample is built like any outside project: no parent, the BOM, its own JUnit (6.0.3).
       # Its POM names the last released verdict4j; this runs it on the version just built instead,
-      # in two test JVMs, with the Maven plugin given on the command line: its report gathers both
-      # JVMs' comparisons, and a "worse" would fail the build.
+      # in two test JVMs: the plugin's report gathers both JVMs' comparisons, and a "worse" would
+      # fail the build.
       - run: |
           version=$(./mvnw -B -ntp -q -DforceStdout org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate -Dexpression=project.version)
-          plugin=io.github.fobrado21:verdict4j-maven-plugin:$version
-          ./mvnw -B -ntp -f samples/support-reply/pom.xml "$plugin:prepare" verify "$plugin:report" \
+          ./mvnw -B -ntp -f samples/support-reply/pom.xml verify \
             -Dverdict4j.version="$version" -DforkCount=2 -Dverdict4j.failOn=worse
       # Puts the sample's Markdown report on the run's summary page, so every change shows one.
       - if: matrix.junit == '6.1.3'

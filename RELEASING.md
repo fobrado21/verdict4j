@@ -35,9 +35,10 @@ Releases go to Maven Central through the Central Portal, from the Release workfl
    ```sh
    ./mvnw org.codehaus.mojo:versions-maven-plugin:2.26.0:set -DnewVersion=0.1.0 -DprocessAllModules=true -DgenerateBackupPoms=false
    ./mvnw org.codehaus.mojo:versions-maven-plugin:2.26.0:set-property -Dproperty=verdict4j.version -DnewVersion=0.1.0 -DgenerateBackupPoms=false -f samples/support-reply/pom.xml
+   ./mvnw org.codehaus.mojo:versions-maven-plugin:2.26.0:set-property -Dproperty=verdict4j.version -DnewVersion=0.1.0 -DgenerateBackupPoms=false -f .github/action-test/pom.xml
    ```
 
-   The first sets all seven POMs, the BOM included. The second points the sample at the release; CI still runs the sample on the version it just built. Then, in the same pull request, set the version in the README's Setup section (the first time, also drop its "isn't on Maven Central yet" line), drop "not yet released" from the README's sections on what this release adds, run the sample, refresh the numbers in both READMEs, and merge.
+   The first sets all seven POMs, the BOM included. The second and third point the sample and the GitHub actions' test project at the release; CI still runs both on the version it just built. Also set the version in the README's Maven plugin and GitHub actions examples. Then, in the same pull request, set the version in the README's Setup section (the first time, also drop its "isn't on Maven Central yet" line), drop "not yet released" from the README's sections on what this release adds, run the sample, refresh the numbers in both READMEs, and merge.
 2. Tag the merge commit and push the tag. The tag is also the GitHub actions' version (`fobrado21/verdict4j/actions/report@v0.1.0`), so it never moves:
 
    ```sh
@@ -47,7 +48,7 @@ Releases go to Maven Central through the Central Portal, from the Release workfl
 
 3. In Actions, open Release and choose Run workflow. In the box that opens, switch "Use workflow from" to Tags, pick the tag, and press the green Run workflow button in that box; the run then shows under Release within seconds. Or from a terminal: `gh workflow run Release --ref v0.1.0 -R fobrado21/verdict4j`. It refuses a snapshot or a tag that doesn't match the POMs, runs the tests, signs everything and uploads. It stops when the Portal has validated the upload.
 4. On the Portal, under Deployments, look over "verdict4j 0.1.0" (seven POMs; a jar, sources and Javadoc for core, fake, junit, openai and the Maven plugin; a signature for each), then Publish. For 0.1.0, Maven Central served the files within 10 minutes; search sites can take longer.
-5. On a branch, set the next version with the first command, for example `0.2.0-SNAPSHOT`, and set `verdict4j.api.baseline` in the parent POM to the version just released, so the build checks the API against it. The sample keeps the released version.
+5. On a branch, set the next version with the first command, for example `0.2.0-SNAPSHOT`, and set `verdict4j.api.baseline` in the parent POM to the version just released, so the build checks the API against it. The sample and the GitHub actions' test project keep the released version.
 
 If validation fails, the deployment's card on the Portal lists what failed. Drop the deployment, fix the cause and run the workflow again. If the fix changes code, the tag has to move; that's safe while nothing was published.
 
