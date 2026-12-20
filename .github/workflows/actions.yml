@@ -2,8 +2,20 @@ name: Actions
 
 # Runs this repository's GitHub actions (actions/baseline, actions/report) as a user's workflow
 # would on a pull request: the default checkout, a real comment. See CLAUDE.md.
+#
+# Only for pull requests that touch what the actions are or read, so the others get no comment:
+# the actions and their test project, the plugin, and the core code behind what they read (the
+# results files, the summary, the git baseline's label).
 on:
   pull_request:
+    paths:
+      - 'actions/**'
+      - '.github/**'
+      - 'verdict4j-maven-plugin/**'
+      - 'verdict4j-core/src/main/java/io/github/fobrado21/verdict4j/internal/**'
+      - 'verdict4j-core/src/main/java/io/github/fobrado21/verdict4j/ResultFiles.java'
+      - 'verdict4j-core/src/main/java/io/github/fobrado21/verdict4j/MarkdownReport.java'
+      - 'verdict4j-core/src/main/java/io/github/fobrado21/verdict4j/GitBaseline.java'
 
 permissions:
   contents: read
