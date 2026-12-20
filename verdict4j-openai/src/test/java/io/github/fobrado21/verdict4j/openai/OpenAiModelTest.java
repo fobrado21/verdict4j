@@ -17,7 +17,9 @@ import io.github.fobrado21.verdict4j.PromptUnderTest;
 import io.github.fobrado21.verdict4j.RunFailedException;
 import io.github.fobrado21.verdict4j.Verdict;
 import io.github.fobrado21.verdict4j.openai.LocalOpenAiServer.Reply;
+import java.io.UncheckedIOException;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
@@ -230,31 +232,73 @@ class OpenAiModelTest {
         }
     }
 
-    // The SDK's OkHttp client blocks in a socket read, which an interrupt doesn't end (seen in a
-    // thread dump: interrupted, still reading). So at concurrency 1 a run timeout ends the
-    // comparison only once the call returns, at the latest at the SDK's own timeout; the README
-    // says so. It's still reported as the timeout, never scored, and the interrupt doesn't outlive it.
+    // The SDK's OkHttp client waits for a reply in a socket read that an interrupt doesn't end (a
+    // thread dump showed run threads interrupted and still reading). The call runs on a thread of
+    // its own, so a run timeout still ends the run at once, at concurrency 1 on the caller's thread.
+    // The warm-up puts the timed call past connecting, into that read.
     @Test
-    void atConcurrencyOneARunTimeoutWaitsForTheSdkToReturn() {
+    void aRunTimeoutEndsACallTheServerNeverAnswers() {
         List<Case> cases = IntStream.range(0, 10)
                 .mapToObj(i -> Case.of("c-" + i, "input " + i, Map.of()))
                 .toList();
-        try (var server = new LocalOpenAiServer(request -> Reply.content("late"), Duration.ofMillis(1_500))) {
+        for (int concurrency : new int[] {1, 2}) {
+            try (var server = new LocalOpenAiServer(request -> Reply.content("late"),
+                    request -> request.body().toString().contains("warm") ? Duration.ZERO : Duration.ofSeconds(60))) {
+                OpenAiModel model = OpenAiModel.of(server.client(0), "test-model");
+                model.generate(ModelRequest.of("warm", "up"));
+                long start = System.nanoTime();
+
+                RunFailedException failure = assertThrows(RunFailedException.class, () -> Experiment.of(cases)
+                        .withRuns(1).withConcurrency(concurrency).withRunTimeout(Duration.ofMillis(300))
+                        .compare(PromptUnderTest.of("a", model), PromptUnderTest.of("b", model),
+                                (c, reply) -> reply.run(c.input())));
+
+                long millis = (System.nanoTime() - start) / 1_000_000;
+                assertTrue(failure.getMessage().endsWith("took longer than 300 ms, the run timeout, so the comparison "
+                        + "stopped"), failure.getMessage());
+                // Well under the 60 s the server takes, and under the 10 s a comparison waits for runs
+                // that ignore their interrupt.
+                assertTrue(millis < 3_000, "concurrency " + concurrency + ": stopped after " + millis + " ms");
+                assertFalse(Thread.interrupted(), "the timeout's interrupt outlived the run");
+                // The request itself goes on, on a daemon thread, so it can't keep the JVM alive.
+                assertTrue(readingThreads().stream().allMatch(Thread::isDaemon), readingThreads().toString());
+            }
+        }
+    }
+
+    // Outside a comparison too: an interrupted call ends at once and the thread keeps its interrupt.
+    @Test
+    void anInterruptedCallEndsAtOnceAndKeepsTheInterrupt() throws Exception {
+        try (var server = new LocalOpenAiServer(request -> Reply.content("late"), Duration.ofSeconds(60))) {
             OpenAiModel model = OpenAiModel.of(server.client(0), "test-model");
-            model.generate(ModelRequest.of("warm", "up")); // so the timed call is past connecting
+            Thread caller = Thread.currentThread();
+            Thread interrupter = new Thread(() -> {
+                try {
+                    Thread.sleep(300);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                caller.interrupt();
+            });
+            interrupter.start();
             long start = System.nanoTime();
 
-            RunFailedException failure = assertThrows(RunFailedException.class, () -> Experiment.of(cases).withRuns(1)
-                    .withRunTimeout(Duration.ofMillis(300))
-                    .compare(PromptUnderTest.of("a", model), PromptUnderTest.of("b", model),
-                            (c, reply) -> reply.run(c.input())));
+            UncheckedIOException e = assertThrows(UncheckedIOException.class,
+                    () -> model.generate(ModelRequest.of("a", "hello")));
 
-            long millis = (System.nanoTime() - start) / 1_000_000;
-            assertEquals("baseline run 1 of 1 for case \"c-0\" took longer than 300 ms, the run timeout, so the "
-                    + "comparison stopped", failure.getMessage());
-            assertTrue(millis >= 1_200, "the call gave way to the interrupt after " + millis + " ms: update the README");
-            assertFalse(Thread.interrupted(), "the timeout's interrupt outlived the run");
+            assertTrue(Thread.interrupted(), "the interrupt was swallowed");
+            assertTrue((System.nanoTime() - start) / 1_000_000 < 3_000);
+            assertEquals("the call to test-model was interrupted", e.getCause().getMessage());
+            interrupter.join();
         }
+    }
+
+    private static List<Thread> readingThreads() {
+        return Thread.getAllStackTraces().entrySet().stream()
+                .filter(entry -> Arrays.stream(entry.getValue())
+                        .anyMatch(frame -> frame.getMethodName().equals("readResponseHeaders")))
+                .map(Map.Entry::getKey)
+                .toList();
     }
 
     // A failed call that the SDK gave up on must stop the comparison, never count as a wrong answer.

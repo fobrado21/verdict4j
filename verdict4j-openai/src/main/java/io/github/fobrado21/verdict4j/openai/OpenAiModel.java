@@ -9,8 +9,15 @@ import com.openai.models.completions.CompletionUsage;
 import io.github.fobrado21.verdict4j.Model;
 import io.github.fobrado21.verdict4j.ModelRequest;
 import io.github.fobrado21.verdict4j.ModelResponse;
+import java.io.InterruptedIOException;
+import java.io.UncheckedIOException;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -27,9 +34,27 @@ import java.util.function.Consumer;
  * 408, 409, 429 and 5xx. A call that still fails stops the comparison, so for long runs give the
  * client more: {@code OpenAiModel.of(OpenAIOkHttpClient.builder().fromEnv().maxRetries(5).build(), "your-model")}.
  *
+ * <p>A call that is waiting gives way to an interrupt, such as verdict4j's run timeout: the run
+ * ends at once with an {@link UncheckedIOException}, and the thread keeps its interrupt. The SDK's
+ * own client doesn't give way while it waits for a reply, so the request goes on, on a daemon
+ * thread, until it ends or the client's timeout ends it.
+ *
  * <p>Immutable and thread-safe, as the SDK's client is.
  */
 public final class OpenAiModel implements Model {
+
+    private static final AtomicInteger THREADS = new AtomicInteger();
+
+    // The SDK's OkHttp client waits for a reply in a socket read, which an interrupt doesn't end.
+    // So the call runs here and the caller only waits for it, which an interrupt does end. Not a
+    // fixed pool: a call that never returns would hold every later one up behind it. Daemons, so
+    // an abandoned call can't keep the JVM alive. (The SDK's async client was tried first: its
+    // threads aren't daemons, idle ones stay for a minute, and cancelling doesn't end the call.)
+    private static final ExecutorService CALLS = Executors.newCachedThreadPool(task -> {
+        Thread thread = new Thread(task, "verdict4j-openai-" + THREADS.incrementAndGet());
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private final OpenAIClient client;
     private final String model;
@@ -77,7 +102,30 @@ public final class OpenAiModel implements Model {
         }
         params.addUserMessage(request.userMessage());
         settings.accept(params);
-        ChatCompletion completion = client.chat().completions().create(params.build());
+        ChatCompletionCreateParams built = params.build();
+        Future<ChatCompletion> call = CALLS.submit(() -> client.chat().completions().create(built));
+        ChatCompletion completion;
+        try {
+            completion = call.get();
+        } catch (InterruptedException e) {
+            // The request is abandoned, not cancelled: the SDK has no way to stop it. Interrupting it
+            // still ends a retry's wait, so no new attempt starts.
+            call.cancel(true);
+            Thread.currentThread().interrupt();
+            InterruptedIOException interrupted = new InterruptedIOException("the call to " + model + " was interrupted");
+            interrupted.initCause(e);
+            throw new UncheckedIOException(interrupted);
+        } catch (ExecutionException e) {
+            // As the SDK threw it, so its exception types reach the report unchanged.
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException(cause);
+        }
         return response(text(completion), completion);
     }
 

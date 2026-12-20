@@ -113,8 +113,8 @@ public final class Experiment {
      *
      * <p>The run is interrupted. At concurrency 1 it is on the caller's thread, so the comparison
      * ends once the run gives way to the interrupt, as Java's {@code HttpClient} and most blocking
-     * waits do; a call that ignores interrupts holds on until it returns, as the OpenAI SDK's client
-     * does in a socket read, so give such a client its own timeout. Above 1 the comparison
+     * waits do, and so do {@code verdict4j-openai}'s models; a call that ignores interrupts holds on
+     * until it returns, so give such a client its own timeout. Above 1 the comparison
      * ends at once, after waiting up to 10 seconds for the runs it interrupted, and a run that
      * ignores the interrupt is left to finish on its own daemon thread.
      *

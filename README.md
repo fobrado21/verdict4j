@@ -204,8 +204,9 @@ verdict4j.run.timeout=5 m
 ```
 
 - A run that takes longer stops the comparison with an error that names the run. It never counts as a failed run, which would make the slower side look worse, so set the limit well above your slowest run: it's for hangs, not speed.
-- At concurrency 1 the run is on the test's own thread, which verdict4j interrupts. Java's `HttpClient`, a retry's wait and most blocking waits give way, but a call that ignores interrupts holds on until it returns. The OpenAI SDK's client is one: it waits in a socket read, so with `verdict4j-openai` only the SDK's own timeout ends the call, and the comparison stops then. Give the client a timeout (above), or run at concurrency 2 or more.
+- At concurrency 1 the run is on the test's own thread, which verdict4j interrupts. Java's `HttpClient`, a retry's wait, most blocking waits and `verdict4j-openai`'s models give way, but a call that ignores interrupts holds on until it returns.
 - Above 1, the comparison stops within seconds even then, and a call still going is left to end on its own thread.
+- A request that was waiting is abandoned, not cancelled: the server may still be working on it, until it answers or the client's own timeout ends it. That's on a daemon thread, so it can't keep your JVM alive.
 - The value is a whole number and `ms`, `s`, `m` or `h`. Without JUnit: `Experiment.withRunTimeout(Duration.ofMinutes(5))`.
 - JUnit's own `@Timeout` on the `@Cases` method limits the whole comparison instead.
 - A timeout on the client is still worth having: it's what ends the call itself.
@@ -529,7 +530,7 @@ What it does in your build:
 
 - It acts only on `@Cases` methods; every other test runs as it did.
 - It writes only under `target/verdict4j` (`build/verdict4j` under Gradle, from 0.4.0, not yet released), and in `.verdict4j/cache` once you turn the disk cache on, which gets a `.gitignore`.
-- Its threads are daemons, so none can keep the build's JVM alive, and they end with each comparison. The exception is a call that ignored the interrupt after a run timeout: it finishes on its own thread.
+- Its threads are daemons, so none can keep the build's JVM alive. A call abandoned after a run timeout finishes on its own thread.
 - It fails a test for a verdict you listed in `failOn`, every run failing on both sides, a run that couldn't happen (a failed call, or one past `verdict4j.run.timeout`), or a mistake in its setup. A report or a results file it can't write is a warning, and so is everything else that's only its own bookkeeping.
 - The Maven plugin fails a build only when you set `failOn`, or when it can't set itself up: a `failOn` it can't read, or a results directory it can't clear. Without `failOn`, results it can't use or a report it can't write are a warning (from 0.4.0, not yet released).
 
