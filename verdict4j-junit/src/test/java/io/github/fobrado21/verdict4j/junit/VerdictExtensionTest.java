@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -471,17 +472,113 @@ class VerdictExtensionTest {
 
     @Test
     void resultsGoToTargetByDefaultAndAnEmptySettingTurnsThemOff() {
-        assertEquals(Optional.of(Path.of("target/verdict4j/results")), VerdictExtension.resultsDir(Optional.empty()));
-        assertEquals(Optional.of(Path.of("out/results")), VerdictExtension.resultsDir(Optional.of("out/results")));
-        assertEquals(Optional.empty(), VerdictExtension.resultsDir(Optional.of(" ")));
+        assertEquals(Optional.of(Path.of("target/verdict4j/results")), VerdictExtension.resultsDir(Optional.empty(), false));
+        assertEquals(Optional.of(Path.of("out/results")), VerdictExtension.resultsDir(Optional.of("out/results"), false));
+        assertEquals(Optional.empty(), VerdictExtension.resultsDir(Optional.of(" "), false));
     }
 
     @Test
     void theReportGoesToTargetByDefaultAndAnEmptySettingTurnsItOff() {
-        assertEquals(Optional.of(Path.of("target/verdict4j/report.md")), VerdictExtension.reportFile(Optional.empty()));
-        assertEquals(Optional.of(Path.of("out/r.md")), VerdictExtension.reportFile(Optional.of("out/r.md")));
-        assertEquals(Optional.empty(), VerdictExtension.reportFile(Optional.of("")));
-        assertEquals(Optional.empty(), VerdictExtension.reportFile(Optional.of("  ")));
+        assertEquals(Optional.of(Path.of("target/verdict4j/report.md")), VerdictExtension.reportFile(Optional.empty(), false));
+        assertEquals(Optional.of(Path.of("out/r.md")), VerdictExtension.reportFile(Optional.of("out/r.md"), false));
+        assertEquals(Optional.empty(), VerdictExtension.reportFile(Optional.of(""), false));
+        assertEquals(Optional.empty(), VerdictExtension.reportFile(Optional.of("  "), false));
+    }
+
+    @Test
+    void underGradleTheyGoToBuildAndASettingStillWins() {
+        assertEquals(Optional.of(Path.of("build/verdict4j/results")), VerdictExtension.resultsDir(Optional.empty(), true));
+        assertEquals(Optional.of(Path.of("build/verdict4j/report.md")), VerdictExtension.reportFile(Optional.empty(), true));
+        assertEquals(Optional.of(Path.of("out/results")), VerdictExtension.resultsDir(Optional.of("out/results"), true));
+        assertEquals(Optional.empty(), VerdictExtension.reportFile(Optional.of(""), true));
+    }
+
+    @Test
+    void thisBuildIsntGradle() {
+        // Surefire runs these tests, so the defaults without an argument must be Maven's.
+        assertEquals(Optional.of(Path.of("target/verdict4j/results")), VerdictExtension.resultsDir(Optional.empty()));
+    }
+
+    // A field trial's request hung and held the build: with a run timeout, the comparison stops,
+    // names the run, and leaves a results file saying so.
+    @Test
+    void aRunThatTakesTooLongStopsTheComparison(@TempDir Path dir) throws IOException {
+        Events events = EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", "")
+                .configurationParameter("verdict4j.results.dir", dir.toString())
+                .configurationParameter("verdict4j.run.timeout", "200 ms")
+                .selectors(selectClass(HangsOnOneCase.class)).execute().testEvents();
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertInstanceOf(RunFailedException.class, failure(events));
+        assertEquals("candidate run 1 of 1 for case \"order-3\" took longer than 200 ms, the run timeout, so the "
+                + "comparison stopped", failure(events).getMessage());
+        Results.Entry entry = Results.read(dir).get(0);
+        assertEquals(Results.Outcome.STOPPED, entry.outcome());
+        assertTrue(entry.reason().startsWith("candidate run 1 of 1 for case \"order-3\" took longer than 200 ms"),
+                entry.reason());
+    }
+
+    @Test
+    void readsTheRunTimeoutWithItsUnit() {
+        assertEquals(Optional.empty(), VerdictExtension.runTimeout(Optional.empty()));
+        assertEquals(Optional.empty(), VerdictExtension.runTimeout(Optional.of(" ")));
+        assertEquals(Optional.of(Duration.ofMillis(200)), VerdictExtension.runTimeout(Optional.of("200ms")));
+        assertEquals(Optional.of(Duration.ofSeconds(90)), VerdictExtension.runTimeout(Optional.of("90 s")));
+        assertEquals(Optional.of(Duration.ofMinutes(5)), VerdictExtension.runTimeout(Optional.of("5 m")));
+        assertEquals(Optional.of(Duration.ofMinutes(5)), VerdictExtension.runTimeout(Optional.of(" 5 MIN ")));
+        assertEquals(Optional.of(Duration.ofHours(2)), VerdictExtension.runTimeout(Optional.of("2 h")));
+        for (String wrong : List.of("300", "0 s", "-5 s", "1.5 m", "5 minutes", "PT5M")) {
+            ExtensionConfigurationException e = org.junit.jupiter.api.Assertions.assertThrows(
+                    ExtensionConfigurationException.class, () -> VerdictExtension.runTimeout(Optional.of(wrong)), wrong);
+            assertEquals("verdict4j.run.timeout must be a whole number and a unit, ms, s, m (or min) or h, such as "
+                    + "\"90 s\" or \"5 m\"; got \"" + wrong + "\"", e.getMessage());
+        }
+    }
+
+    // JUnit's own @Timeout already bounds a whole comparison: the README says so, and this keeps it true.
+    @Test
+    void junitsTimeoutBoundsTheWholeComparison() {
+        long start = System.nanoTime();
+        Events events = EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", "")
+                .configurationParameter("verdict4j.results.dir", "")
+                .selectors(selectClass(WholeComparisonTimesOut.class)).execute().testEvents();
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertInstanceOf(java.util.concurrent.TimeoutException.class, failure(events));
+        assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(20), "it waited for the hung run");
+    }
+
+    // Results files are verdict4j's own bookkeeping: one that can't be written never fails a test
+    // that passed, and never takes the place of the error a test failed with.
+    @Test
+    void aResultsFileThatCannotBeWrittenChangesNoOutcome(@TempDir Path dir) throws IOException {
+        Path aFile = Files.writeString(dir.resolve("a-file"), "not a folder");
+
+        Events events = EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", aFile.resolve("report.md").toString())
+                .configurationParameter("verdict4j.results.dir", aFile.resolve("results").toString())
+                .selectors(selectClass(BetterCandidate.class), selectClass(ModelCallFails.class))
+                .execute().testEvents();
+
+        events.assertStatistics(stats -> stats.started(2).succeeded(1).failed(1));
+        assertInstanceOf(RunFailedException.class, failure(events));
+    }
+
+    // Recording a comparison reads the error's message. One that can't be read must not take the
+    // place of the error the test failed with.
+    @Test
+    void anErrorThatCantBeDescribedStillFailsTheTestAsItself(@TempDir Path dir) {
+        Events events = EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", "")
+                .configurationParameter("verdict4j.results.dir", dir.toString())
+                .configurationParameter("verdict4j.cache", "off")
+                .selectors(selectClass(ErrorWithoutAMessage.class)).execute().testEvents();
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertInstanceOf(RunFailedException.class, failure(events));
+        assertInstanceOf(UnreadableMessage.class, failure(events).getCause());
     }
 
     // --- Fixtures -------------------------------------------------------------------------------
@@ -1079,6 +1176,77 @@ class VerdictExtensionTest {
         @Cases("cases/orders.jsonl")
         void answers(Case c, PromptUnderTest reply) {
             check(reply.run(c.input())).contains(suffix.trim());
+        }
+    }
+
+    static final class UnreadableMessage extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public String getMessage() {
+            throw new IllegalStateException("this message can't be read");
+        }
+    }
+
+    static class ErrorWithoutAMessage {
+        @Baseline
+        static PromptUnderTest before() {
+            return orders(10, 0.9);
+        }
+
+        @Candidate
+        static PromptUnderTest after() {
+            return PromptUnderTest.of("x", request -> {
+                throw new UnreadableMessage();
+            });
+        }
+
+        @Cases("cases/orders.jsonl")
+        void answers(Case c, PromptUnderTest reply) {
+            reply.run(c.input());
+        }
+    }
+
+    static class HangsOnOneCase {
+        private static final java.util.concurrent.CountDownLatch NEVER = new java.util.concurrent.CountDownLatch(1);
+
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @Cases(value = "cases/orders.jsonl", runs = 1)
+        void answers(Case c, String version) throws InterruptedException {
+            if (version.equals("new") && c.id().equals("order-3")) {
+                NEVER.await();
+            }
+        }
+    }
+
+    static class WholeComparisonTimesOut {
+        private static final java.util.concurrent.CountDownLatch NEVER = new java.util.concurrent.CountDownLatch(1);
+
+        @Baseline
+        static String before() {
+            return "old";
+        }
+
+        @Candidate
+        static String after() {
+            return "new";
+        }
+
+        @org.junit.jupiter.api.Timeout(1)
+        @Cases(value = "cases/orders.jsonl", runs = 1, concurrency = 2)
+        void answers(Case c, String version) throws InterruptedException {
+            if (c.id().equals("order-3")) {
+                NEVER.await();
+            }
         }
     }
 

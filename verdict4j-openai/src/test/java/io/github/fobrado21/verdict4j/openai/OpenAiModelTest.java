@@ -230,6 +230,33 @@ class OpenAiModelTest {
         }
     }
 
+    // The SDK's OkHttp client blocks in a socket read, which an interrupt doesn't end (seen in a
+    // thread dump: interrupted, still reading). So at concurrency 1 a run timeout ends the
+    // comparison only once the call returns, at the latest at the SDK's own timeout; the README
+    // says so. It's still reported as the timeout, never scored, and the interrupt doesn't outlive it.
+    @Test
+    void atConcurrencyOneARunTimeoutWaitsForTheSdkToReturn() {
+        List<Case> cases = IntStream.range(0, 10)
+                .mapToObj(i -> Case.of("c-" + i, "input " + i, Map.of()))
+                .toList();
+        try (var server = new LocalOpenAiServer(request -> Reply.content("late"), Duration.ofMillis(1_500))) {
+            OpenAiModel model = OpenAiModel.of(server.client(0), "test-model");
+            model.generate(ModelRequest.of("warm", "up")); // so the timed call is past connecting
+            long start = System.nanoTime();
+
+            RunFailedException failure = assertThrows(RunFailedException.class, () -> Experiment.of(cases).withRuns(1)
+                    .withRunTimeout(Duration.ofMillis(300))
+                    .compare(PromptUnderTest.of("a", model), PromptUnderTest.of("b", model),
+                            (c, reply) -> reply.run(c.input())));
+
+            long millis = (System.nanoTime() - start) / 1_000_000;
+            assertEquals("baseline run 1 of 1 for case \"c-0\" took longer than 300 ms, the run timeout, so the "
+                    + "comparison stopped", failure.getMessage());
+            assertTrue(millis >= 1_200, "the call gave way to the interrupt after " + millis + " ms: update the README");
+            assertFalse(Thread.interrupted(), "the timeout's interrupt outlived the run");
+        }
+    }
+
     // A failed call that the SDK gave up on must stop the comparison, never count as a wrong answer.
     @Test
     void aFailedCallStopsAComparison() {

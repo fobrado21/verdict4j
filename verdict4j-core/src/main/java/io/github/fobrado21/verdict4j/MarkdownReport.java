@@ -12,8 +12,8 @@ import java.util.Objects;
 /**
  * Turns comparisons into one Markdown document, for a file, a CI job summary or a pull request
  * comment. An overview table comes first, then a section per comparison with its numbers, any
- * note or warning, the cases that got worse (under a "worse" verdict) and every case in a
- * collapsed table.
+ * note or warning, the cases that moved the way the verdict says (under "better" or "worse") and
+ * every case in a collapsed table, with the first reason each side failed.
  *
  * <p>Titles, case ids and failure reasons come from outside, and failure reasons quote what the
  * model answered, which nobody controls. All of it goes into code spans, so it shows up as plain
@@ -21,11 +21,11 @@ import java.util.Objects;
  */
 public final class MarkdownReport {
 
-    private static final int WORSE_CASES_LISTED = 20;
+    private static final int MOVED_CASES_LISTED = 20;
     private static final int REASON_LIMIT = 300;
     private static final String CASE_TABLE_HEADER = """
-            | Case | Baseline | Candidate | Why the candidate failed (first time) |
-            |---|---:|---:|---|
+            | Case | Baseline | Candidate | Why the baseline failed (first time) | Why the candidate failed (first time) |
+            |---|---:|---:|---|---|
             """;
     private static final String SCORED_CASE_TABLE_HEADER = """
             | Case | Baseline | Candidate |
@@ -59,6 +59,15 @@ public final class MarkdownReport {
      */
     static String renderSummary(Collection<Entry> entries) {
         return compose(sorted(entries), false);
+    }
+
+    /**
+     * In place of a report whose results couldn't be used, with or without the title: what went
+     * wrong, quoted, since it holds paths and parser messages.
+     */
+    static String renderProblem(String problem, boolean full) {
+        return (full ? "# verdict4j report\n\n" : "") + "> **Warning:** no verdicts here, because verdict4j couldn't use "
+                + "the results its tests left: " + code(problem) + "\n";
     }
 
     private static List<Map.Entry<String, Entry>> sorted(Collection<Entry> entries) {
@@ -152,14 +161,20 @@ public final class MarkdownReport {
             md.append("\n> **Note:** ").append(result.runsAddedNothingNote()).append('\n');
         }
 
-        // Only under "worse": at a high pass rate a case or two always loses a run, so elsewhere
-        // this list would be noise. Every case is still in the collapsed table below.
-        List<CaseResult> worse = comparison.verdict() == Verdict.WORSE ? result.casesThatGotWorse() : List.of();
-        if (!worse.isEmpty()) {
-            md.append("\nCases that got worse, most first:\n\n").append(caseTableHeader(result));
-            worse.stream().limit(WORSE_CASES_LISTED).forEach(c -> row(md, result, c));
-            if (worse.size() > WORSE_CASES_LISTED) {
-                md.append("\nAnd ").append(worse.size() - WORSE_CASES_LISTED).append(" more.\n");
+        // Only the way the verdict points: at a high pass rate a case or two always loses a run, so
+        // under "can't tell" either list would be noise. Under "better" it's what the change fixed,
+        // with why the baseline failed. Every case is still in the collapsed table below.
+        List<CaseResult> moved = switch (comparison.verdict()) {
+            case WORSE -> result.casesThatGotWorse();
+            case BETTER -> result.casesThatGotBetter();
+            case CANT_TELL -> List.of();
+        };
+        if (!moved.isEmpty()) {
+            md.append(comparison.verdict() == Verdict.WORSE ? "\nCases that got worse" : "\nCases that got better")
+                    .append(", most first:\n\n").append(caseTableHeader(result));
+            moved.stream().limit(MOVED_CASES_LISTED).forEach(c -> row(md, result, c));
+            if (moved.size() > MOVED_CASES_LISTED) {
+                md.append("\nAnd ").append(moved.size() - MOVED_CASES_LISTED).append(" more.\n");
             }
         }
 
@@ -232,8 +247,13 @@ public final class MarkdownReport {
         int runs = result.runs();
         md.append(" | ").append(c.baselinePassed()).append('/').append(runs)
                 .append(" | ").append(c.candidatePassed()).append('/').append(runs)
-                .append(" | ").append(c.candidateFailures().isEmpty() ? "" : cell(cap(c.candidateFailures().get(0))))
+                .append(" | ").append(firstReason(c.baselineFailures()))
+                .append(" | ").append(firstReason(c.candidateFailures()))
                 .append(" |\n");
+    }
+
+    private static String firstReason(List<String> failures) {
+        return failures.isEmpty() ? "" : cell(cap(failures.get(0)));
     }
 
     private static String interval(boolean scored, Comparison comparison) {

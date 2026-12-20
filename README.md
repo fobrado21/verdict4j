@@ -76,11 +76,11 @@ The new prompt is better, and its longer instructions cost a fifth more per answ
 
 If no case varied between runs, as happens with a model that answers the same way every time, a note says that 1 run per case would have given the same result for fewer calls.
 
-A Markdown report of every comparison in the run goes to `target/verdict4j/report.md`: an overview table, then each comparison with its cases. Whatever the model wrote is shown as code, so an answer can't add a link, an image, HTML or a GitHub mention to the page. Set `verdict4j.report.file` in `src/test/resources/junit-platform.properties` to move it, or to an empty value to turn it off. Without JUnit, `MarkdownReport.render(results)` gives the same text.
+A Markdown report of every comparison in the run goes to `target/verdict4j/report.md` (under Gradle `build/verdict4j/report.md`, from 0.4.0, not yet released): an overview table, then each comparison with its cases. Under "worse" it lists the cases the change broke. From 0.4.0 (not yet released), under "better" it lists the cases the change fixed, and the case tables give the first reason each side failed, not just the candidate's. Whatever the model wrote is shown as code, so an answer can't add a link, an image, HTML or a GitHub mention to the page. Set `verdict4j.report.file` in `src/test/resources/junit-platform.properties` to move it, or to an empty value to turn it off. Without JUnit, `MarkdownReport.render(results)` gives the same text.
 
 From 0.3.0, the report also lists the comparisons that stopped before a verdict (a failed model call, say) with the error, and those that were skipped with the reason.
 
-The report covers one test JVM. Maven and Gradle use one by default, but with Surefire's `forkCount` above 1 or `reuseForks=false`, each JVM rewrites the file and only the last one's comparisons are left in it. From 0.3.0, each comparison also leaves a results file in `target/verdict4j/results`, which [the Maven plugin](#one-report-for-the-whole-build-and-a-gate-from-030) gathers into one report; set `verdict4j.results.dir` to move them, or to an empty value to turn them off.
+The report covers one test JVM. Maven and Gradle use one by default, but with Surefire's `forkCount` above 1 or `reuseForks=false`, each JVM rewrites the file and only the last one's comparisons are left in it. From 0.3.0, each comparison also leaves a results file in `target/verdict4j/results` (`build/verdict4j/results` under Gradle), which [the Maven plugin](#one-report-for-the-whole-build-and-a-gate-from-030) gathers into one report; set `verdict4j.results.dir` to move them, or to an empty value to turn them off.
 
 By default the verdict is reported and the test passes. `@Cases(value = "...", failOn = Verdict.WORSE)` makes a confident regression fail it. Expect the occasional false alarm: with no real change and 40 cases, about 1 test in 30 still comes out "worse".
 
@@ -129,6 +129,86 @@ Good to know:
 - An empty reply or a refusal is an answer: checks fail it, and the run scores 0. So does an answer cut off by a token limit, if the check needed the missing part.
 
 A version doesn't have to be a prompt. `@Baseline` and `@Candidate` can return a model, or your whole pipeline; the `@Cases` method takes whatever they return.
+
+### With Spring AI or LangChain4j
+
+When your app talks to the model through a framework, a version is the framework's object, built twice. This is from a field trial on Spring's pet clinic chatbot, whose system prompt Spring AI reads from a file:
+
+```java
+@SpringBootTest
+class ChatbotPromptTest {
+
+    @Autowired ObjectProvider<ChatClient.Builder> builders;
+    @Autowired ChatMemory chatMemory;
+    @Autowired PetclinicTools tools;
+
+    @Baseline
+    ChatClient current() throws IOException {
+        return chatbot(read("/prompts/system.st"));
+    }
+
+    @Candidate
+    ChatClient looksItUp() throws IOException {
+        return chatbot(read("/prompts/system.st") + "\nCall the tool that lists the owners, and answer only from it.");
+    }
+
+    @Cases(value = "cases/owners.jsonl", runs = 2)
+    void answersFromTheClinicsData(Case c, ChatClient chatbot) {
+        String answer = chatbot.prompt().user(c.input())
+                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, UUID.randomUUID().toString()))
+                .call().content();
+        check(answer).containsIgnoringCase(c.expected("answer"));
+    }
+
+    // As the app builds its chatbot, with the system prompt given.
+    private ChatClient chatbot(String system) {
+        return builders.getObject()
+                .defaultAdvisors(MessageChatMemoryAdvisor.builder(chatMemory).build())
+                .defaultSystem(system)
+                .defaultTools(tools)
+                .build();
+    }
+
+    private static String read(String resource) throws IOException {
+        try (InputStream in = ChatbotPromptTest.class.getResourceAsStream(resource)) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+}
+```
+
+- When the framework reads the prompt itself, from a file or an annotation, read it in the version method and give it to the builder, as above. With LangChain4j, declare the service interface again without its `@SystemMessage`, and pass the text to `AiServices.builder(...).systemMessageProvider(id -> prompt)`.
+- Give every run a conversation of its own. Chat memory would otherwise carry one run's answer into the next, and the runs wouldn't be independent.
+- A streamed answer is one run once it's whole, so wait for it:
+
+  ```java
+  CompletableFuture<String> answer = new CompletableFuture<>();
+  assistant.chat(UUID.randomUUID(), c.input())
+          .onPartialResponse(token -> { })
+          .onCompleteResponse(response -> answer.complete(response.aiMessage().text()))
+          .onError(answer::completeExceptionally)
+          .start();
+  check(answer.get(5, TimeUnit.MINUTES)).containsIgnoringCase(c.expected("answer"));
+  ```
+
+- Version methods can use injected beans; with `concurrency` above 1, mind that runs leave the test's thread.
+- The framework may retry where verdict4j doesn't. Spring AI retries a failed call up to 10 times, with waits growing to 3 minutes: with the model server down, a comparison stopped only after 22 minutes. Give the runs [a limit](#a-call-that-never-returns-from-040-not-yet-released), or fewer retries in the framework's settings for tests.
+- Not yet: tokens, cost, latency, the response cache and the baseline from git count only calls through `PromptUnderTest`, so they don't reach a framework's own calls. Adapters for both frameworks are on the roadmap.
+
+### A call that never returns (from 0.4.0, not yet released)
+
+verdict4j doesn't retry, and it waits as long as a call takes. A request that hangs, such as one to a server still waiting for bytes that never come over a client with no read timeout, holds the comparison and the build with it. Give every run a limit in `src/test/resources/junit-platform.properties`:
+
+```
+verdict4j.run.timeout=5 m
+```
+
+- A run that takes longer stops the comparison with an error that names the run. It never counts as a failed run, which would make the slower side look worse, so set the limit well above your slowest run: it's for hangs, not speed.
+- At concurrency 1 the run is on the test's own thread, which verdict4j interrupts. Java's `HttpClient`, a retry's wait and most blocking waits give way, but a call that ignores interrupts holds on until it returns. The OpenAI SDK's client is one: it waits in a socket read, so with `verdict4j-openai` only the SDK's own timeout ends the call, and the comparison stops then. Give the client a timeout (above), or run at concurrency 2 or more.
+- Above 1, the comparison stops within seconds even then, and a call still going is left to end on its own thread.
+- The value is a whole number and `ms`, `s`, `m` or `h`. Without JUnit: `Experiment.withRunTimeout(Duration.ofMinutes(5))`.
+- JUnit's own `@Timeout` on the `@Cases` method limits the whole comparison instead.
+- A timeout on the client is still worth having: it's what ends the call itself.
 
 ### Cost and latency (from 0.2.0)
 
@@ -434,7 +514,24 @@ For OpenAI, add `verdict4j-openai` and the OpenAI SDK, unless your project alrea
 </dependency>
 ```
 
+With Gradle:
+
+```groovy
+dependencies {
+    testImplementation platform('io.github.fobrado21:verdict4j-bom:0.3.0')
+    testImplementation 'io.github.fobrado21:verdict4j-junit'
+}
+```
+
 It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. verdict4j never changes the versions your application runs with: the core has no dependencies, and the extension and the OpenAI provider use the JUnit and the SDK you already have. The provider runs on OpenAI SDK 3.x to 5.x.
+
+What it does in your build:
+
+- It acts only on `@Cases` methods; every other test runs as it did.
+- It writes only under `target/verdict4j` (`build/verdict4j` under Gradle, from 0.4.0, not yet released), and in `.verdict4j/cache` once you turn the disk cache on, which gets a `.gitignore`.
+- Its threads are daemons, so none can keep the build's JVM alive, and they end with each comparison. The exception is a call that ignored the interrupt after a run timeout: it finishes on its own thread.
+- It fails a test for a verdict you listed in `failOn`, every run failing on both sides, a run that couldn't happen (a failed call, or one past `verdict4j.run.timeout`), or a mistake in its setup. A report or a results file it can't write is a warning, and so is everything else that's only its own bookkeeping.
+- The Maven plugin fails a build only when you set `failOn`, or when it can't set itself up: a `failOn` it can't read, or a results directory it can't clear. Without `failOn`, results it can't use or a report it can't write are a warning (from 0.4.0, not yet released).
 
 The Maven plugin is declared on its own, with the same version: see [One report for the whole build](#one-report-for-the-whole-build-and-a-gate-from-030).
 

@@ -185,6 +185,14 @@ public final class ExperimentResult {
                 .toList();
     }
 
+    /** Cases whose candidate passed more runs than its baseline, the biggest gain first. */
+    List<CaseResult> casesThatGotBetter() {
+        return cases.stream()
+                .filter(c -> c.candidateMean() > c.baselineMean())
+                .sorted(Comparator.comparingDouble((CaseResult c) -> c.baselineMean() - c.candidateMean()))
+                .toList();
+    }
+
     // Every run on both sides got one and the same score: usually a scorer that isn't scoring, such
     // as a judge whose replies all come out as one number.
     boolean everyRunScoredTheSame() {
