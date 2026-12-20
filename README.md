@@ -193,7 +193,42 @@ class ChatbotPromptTest {
 
 - Version methods can use injected beans; with `concurrency` above 1, mind that runs leave the test's thread.
 - The framework may retry where verdict4j doesn't. Spring AI retries a failed call up to 10 times, with waits growing to 3 minutes: with the model server down, a comparison stopped only after 22 minutes. Give the runs [a limit](#a-call-that-never-returns-from-040-not-yet-released), or fewer retries in the framework's settings for tests.
-- Not yet: tokens, cost, latency, the response cache and the baseline from git count only calls through `PromptUnderTest`, so they don't reach a framework's own calls. Adapters for both frameworks are on the roadmap.
+- Not yet: the response cache and the baseline from git count only calls through `PromptUnderTest`, so they don't reach a framework's own calls; nor do tokens, cost and latency with LangChain4j. Spring AI's are measured from 0.4.0 (next section).
+
+### Tokens, cost and latency with Spring AI (from 0.4.0, not yet released)
+
+Add `verdict4j-spring-ai` and import it into the test. Every `ChatModel` bean is measured, also the one inside the app's own `ChatClient`, so a test that calls the app's service needs nothing else:
+
+```xml
+<dependency>
+  <groupId>io.github.fobrado21</groupId>
+  <artifactId>verdict4j-spring-ai</artifactId>
+  <scope>test</scope>
+</dependency>
+```
+
+```java
+@SpringBootTest(properties = {"verdict4j.price.input=0.15", "verdict4j.price.output=0.60"})
+@Import(MeteredChatModels.class)
+class ClassificationTest { ... }
+```
+
+A field trial on a Spring AI classifier, on a local model through Ollama, with no price set:
+
+```
+latency    159 ms -> 122 ms per answer, -23%, 95% interval -75% to +5%
+tokens in  46 -> 92 per answer, +101%
+tokens out 3.3 -> 3.4 per answer, +5%, 95% interval -2% to +13%
+```
+
+Ollama's own counts for the same 240 calls averaged 45.6 and 91.6 tokens in, 3.26 and 3.43 out.
+
+- The price is in dollars per million tokens, as on the provider's pricing page; without it there's no cost line. Set both or neither.
+- The model keeps its class (it's a subclass proxy), so code that asks for an `OllamaChatModel` still gets one. Outside a comparison it works as it always does.
+- Without Spring wiring: `MeteredChatModels.of(chatModel)`, or `of(chatModel, price)`.
+- Measured: every `call(Prompt)`, which is how a `ChatClient` calls its model, tool calls included. A stream, or a call through another entry point such as `call(String)`, can't be measured yet: the run it's in reads as "not measured" rather than cheaper than it was. So does a call made on a thread no run is bound to.
+- Spring AI reports a count the provider didn't send as 0. A call always reads at least one token, so 0 tokens in reads as unknown, never free.
+- It runs on Spring AI 1.0 to 2.1, with the app's own Spring AI.
 
 ### A call that never returns (from 0.4.0, not yet released)
 

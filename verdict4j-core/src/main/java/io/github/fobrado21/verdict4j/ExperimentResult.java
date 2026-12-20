@@ -315,14 +315,14 @@ public final class ExperimentResult {
 
     /**
      * Measures some runs reported and others didn't, each with the reason: {name, reason}. A measure
-     * no run reported isn't listed; a pipeline that bypasses {@link PromptUnderTest} has nothing to say.
+     * no run reported isn't listed; a pipeline whose calls verdict4j doesn't see has nothing to say.
      */
     List<String[]> notMeasured() {
         List<String[]> missing = new ArrayList<>();
         int all = measures.runs;
         if (measures.untimedRuns > 0 && measures.anyTimed()) {
             missing.add(new String[] {"latency",
-                    measures.untimedRuns + " of " + all + " runs made no call through PromptUnderTest.run"});
+                    measures.untimedRuns + " of " + all + " runs made no call verdict4j could time"});
         } else if (measures.sessionsDiffer && measures.slowerSideSeconds >= SLOWEST_LATENCY_NOT_SHOWN) {
             missing.add(new String[] {"latency", measures.replayedRuns + " of " + all
                     + " runs replayed answers from an earlier session, and times from different sessions can't be compared"});

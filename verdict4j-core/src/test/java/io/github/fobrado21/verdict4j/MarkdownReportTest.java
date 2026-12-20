@@ -231,7 +231,7 @@ class MarkdownReportTest {
         String markdown = MarkdownReport.render(Map.of("Orders.partial", result));
 
         assertTrue(markdown.contains(
-                "\n> **Not measured:** latency: 2 of 40 runs made no call through PromptUnderTest.run.\n"), markdown);
+                "\n> **Not measured:** latency: 2 of 40 runs made no call verdict4j could time.\n"), markdown);
         assertTrue(markdown.contains("\n> **Not measured:** tokens: 2 of 40 runs came without token counts.\n"),
                 markdown);
         assertFalse(markdown.contains("Per answer"), markdown);
