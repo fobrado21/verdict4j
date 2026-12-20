@@ -179,21 +179,19 @@ class GoalsTest {
                 + "an earlier build could be counted: add the prepare goal to the execution, beside report", e.getMessage());
     }
 
-    // Without a gate, nobody asked verdict4j to fail the build, so its own trouble doesn't: it warns,
-    // and the report says why there are no verdicts rather than show an earlier build's.
+    // Without a gate, nobody asked verdict4j to fail the build, so its own trouble doesn't. Every
+    // file still reads, so it reports them, with a warning that some may be an earlier build's.
     @Test
     void withoutAGateResultsThatWerentClearedAreAWarning() throws Exception {
-        Results.write(results(), Results.compared(Orders.class, "worse", worse(), null));
+        List<Results.Entry> entries = List.of(Results.compared(Orders.class, "worse", worse(), null));
+        Results.write(results(), entries.get(0));
 
         report().execute();
 
-        String problem = "the results in " + results() + " weren't cleared when the build started, so comparisons "
-                + "from an earlier build could be counted: add the prepare goal to the execution, beside report";
-        assertEquals(List.of(problem + ". No verdict is reported, and the build goes on, since failOn isn't set"), warned);
-        assertEquals("# verdict4j report\n\n> **Warning:** no verdicts here, because verdict4j couldn't use the results "
-                + "its tests left: `" + problem + "`\n", Files.readString(project.resolve("target/verdict4j/report.md")));
-        assertEquals("> **Warning:** no verdicts here, because verdict4j couldn't use the results its tests left: `"
-                + problem + "`\n", Files.readString(project.resolve("target/verdict4j/summary.md")));
+        assertEquals(List.of("the results in " + results() + " weren't cleared when the build started, so comparisons "
+                + "from an earlier build could be counted: add the prepare goal to the execution, beside report. The "
+                + "build goes on, since failOn isn't set"), warned);
+        assertEquals(Results.render(entries), Files.readString(project.resolve("target/verdict4j/report.md")));
     }
 
     // -DskipTests, or no comparison at all: nothing to report, nothing to fail.

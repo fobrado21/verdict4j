@@ -76,7 +76,7 @@ The new prompt is better, and its longer instructions cost a fifth more per answ
 
 If no case varied between runs, as happens with a model that answers the same way every time, a note says that 1 run per case would have given the same result for fewer calls.
 
-A Markdown report of every comparison in the run goes to `target/verdict4j/report.md` (from 0.4.0, `build/verdict4j/report.md` under Gradle): an overview table, then each comparison with its cases and the first reason each side failed. Under "better" it lists the cases the change fixed, under "worse" those it broke. Whatever the model wrote is shown as code, so an answer can't add a link, an image, HTML or a GitHub mention to the page. Set `verdict4j.report.file` in `src/test/resources/junit-platform.properties` to move it, or to an empty value to turn it off. Without JUnit, `MarkdownReport.render(results)` gives the same text.
+A Markdown report of every comparison in the run goes to `target/verdict4j/report.md` (under Gradle `build/verdict4j/report.md`, from 0.4.0, not yet released): an overview table, then each comparison with its cases. Under "worse" it lists the cases the change broke. From 0.4.0 (not yet released), under "better" it lists the cases the change fixed, and the case tables give the first reason each side failed, not just the candidate's. Whatever the model wrote is shown as code, so an answer can't add a link, an image, HTML or a GitHub mention to the page. Set `verdict4j.report.file` in `src/test/resources/junit-platform.properties` to move it, or to an empty value to turn it off. Without JUnit, `MarkdownReport.render(results)` gives the same text.
 
 From 0.3.0, the report also lists the comparisons that stopped before a verdict (a failed model call, say) with the error, and those that were skipped with the reason.
 
@@ -192,10 +192,10 @@ class ChatbotPromptTest {
   ```
 
 - Version methods can use injected beans; with `concurrency` above 1, mind that runs leave the test's thread.
-- The framework may retry where verdict4j doesn't. Spring AI retries a failed call up to 10 times, with waits growing to 3 minutes: with the model server down, a comparison stopped only after 22 minutes. Give the runs [a limit](#a-call-that-never-returns-from-040), or fewer retries in the framework's settings for tests.
+- The framework may retry where verdict4j doesn't. Spring AI retries a failed call up to 10 times, with waits growing to 3 minutes: with the model server down, a comparison stopped only after 22 minutes. Give the runs [a limit](#a-call-that-never-returns-from-040-not-yet-released), or fewer retries in the framework's settings for tests.
 - Not yet: tokens, cost, latency, the response cache and the baseline from git count only calls through `PromptUnderTest`, so they don't reach a framework's own calls. Adapters for both frameworks are on the roadmap.
 
-### A call that never returns (from 0.4.0)
+### A call that never returns (from 0.4.0, not yet released)
 
 verdict4j doesn't retry, and it waits as long as a call takes. A request that hangs, such as one to a server still waiting for bytes that never come over a client with no read timeout, holds the comparison and the build with it. Give every run a limit in `src/test/resources/junit-platform.properties`:
 
@@ -204,7 +204,8 @@ verdict4j.run.timeout=5 m
 ```
 
 - A run that takes longer stops the comparison with an error that names the run. It never counts as a failed run, which would make the slower side look worse, so set the limit well above your slowest run: it's for hangs, not speed.
-- At concurrency 1 the run is on the test's own thread, which verdict4j interrupts: Java's `HttpClient` and most blocking waits give way, but a call that ignores interrupts holds on until it returns. Above 1, the comparison stops within seconds even then.
+- At concurrency 1 the run is on the test's own thread, which verdict4j interrupts. Java's `HttpClient`, a retry's wait and most blocking waits give way, but a call that ignores interrupts holds on until it returns. The OpenAI SDK's client is one: it waits in a socket read, so with `verdict4j-openai` only the SDK's own timeout ends the call, and the comparison stops then. Give the client a timeout (above), or run at concurrency 2 or more.
+- Above 1, the comparison stops within seconds even then, and a call still going is left to end on its own thread.
 - The value is a whole number and `ms`, `s`, `m` or `h`. Without JUnit: `Experiment.withRunTimeout(Duration.ofMinutes(5))`.
 - JUnit's own `@Timeout` on the `@Cases` method limits the whole comparison instead.
 - A timeout on the client is still worth having: it's what ends the call itself.
@@ -527,10 +528,10 @@ It needs Java 17 or newer and JUnit 5.10 or newer, JUnit 6 included. verdict4j n
 What it does in your build:
 
 - It acts only on `@Cases` methods; every other test runs as it did.
-- It writes only under `target/verdict4j`, or `build/verdict4j` under Gradle from 0.4.0, and in `.verdict4j/cache` once you turn the disk cache on, which gets a `.gitignore`.
-- Its threads are daemons and end with each comparison, so none can keep the build's JVM alive.
+- It writes only under `target/verdict4j` (`build/verdict4j` under Gradle, from 0.4.0, not yet released), and in `.verdict4j/cache` once you turn the disk cache on, which gets a `.gitignore`.
+- Its threads are daemons, so none can keep the build's JVM alive, and they end with each comparison. The exception is a call that ignored the interrupt after a run timeout: it finishes on its own thread.
 - It fails a test for a verdict you listed in `failOn`, every run failing on both sides, a run that couldn't happen (a failed call, or one past `verdict4j.run.timeout`), or a mistake in its setup. A report or a results file it can't write is a warning, and so is everything else that's only its own bookkeeping.
-- The Maven plugin fails a build only when you set `failOn`, or when it can't set itself up: a `failOn` it can't read, or a results directory it can't clear. Without `failOn`, a results file it can't read or a report it can't write is a warning (from 0.4.0), and the report says why it has no verdicts.
+- The Maven plugin fails a build only when you set `failOn`, or when it can't set itself up: a `failOn` it can't read, or a results directory it can't clear. Without `failOn`, results it can't use or a report it can't write are a warning (from 0.4.0, not yet released).
 
 The Maven plugin is declared on its own, with the same version: see [One report for the whole build](#one-report-for-the-whole-build-and-a-gate-from-030).
 

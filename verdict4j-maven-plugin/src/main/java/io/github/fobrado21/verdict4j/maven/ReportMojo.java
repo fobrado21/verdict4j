@@ -72,9 +72,9 @@ public class ReportMojo extends AbstractMojo {
         Set<Verdict> failing = verdicts(failOn);
         Path directory = ResultsDirectory.resolve(basedir, resultsDirectory);
         // Without a gate verdict4j only reports, so trouble of its own (a results file that doesn't
-        // read, results an earlier build left, a report it can't write) is a warning: it never fails
-        // a build nobody asked it to gate. With one it fails it, since a comparison left out could be
-        // one that got worse.
+        // read, results that may be an earlier build's, a report it can't write) is a warning: it
+        // never fails a build nobody asked it to gate. With one it fails it, since a comparison left
+        // out, or one an earlier build left, could decide the gate.
         boolean gate = !failing.isEmpty();
         List<Results.Entry> entries;
         try {
@@ -87,9 +87,13 @@ public class ReportMojo extends AbstractMojo {
             return;
         }
         if (!entries.isEmpty() && !ResultsDirectory.prepared(directory)) {
-            unusable(gate, "the results in " + directory + " weren't cleared when the build started, so comparisons "
-                    + "from an earlier build could be counted: add the prepare goal to the execution, beside report", null);
-            return;
+            String problem = "the results in " + directory + " weren't cleared when the build started, so comparisons "
+                    + "from an earlier build could be counted: add the prepare goal to the execution, beside report";
+            if (gate) {
+                throw new MojoExecutionException(problem);
+            }
+            // Every file still reads, so the report is as good as the tests' own, which it replaces.
+            getLog().warn(problem + ". The build goes on, since failOn isn't set");
         }
 
         Map<Results.Entry, String> titles = Results.titles(entries);

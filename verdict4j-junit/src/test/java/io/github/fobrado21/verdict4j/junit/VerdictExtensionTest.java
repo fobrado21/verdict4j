@@ -566,6 +566,21 @@ class VerdictExtensionTest {
         assertInstanceOf(RunFailedException.class, failure(events));
     }
 
+    // Recording a comparison reads the error's message. One that can't be read must not take the
+    // place of the error the test failed with.
+    @Test
+    void anErrorThatCantBeDescribedStillFailsTheTestAsItself(@TempDir Path dir) {
+        Events events = EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", "")
+                .configurationParameter("verdict4j.results.dir", dir.toString())
+                .configurationParameter("verdict4j.cache", "off")
+                .selectors(selectClass(ErrorWithoutAMessage.class)).execute().testEvents();
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertInstanceOf(RunFailedException.class, failure(events));
+        assertInstanceOf(UnreadableMessage.class, failure(events).getCause());
+    }
+
     // --- Fixtures -------------------------------------------------------------------------------
 
     /** A version whose model gets the order number right at the given rate. */
@@ -1161,6 +1176,34 @@ class VerdictExtensionTest {
         @Cases("cases/orders.jsonl")
         void answers(Case c, PromptUnderTest reply) {
             check(reply.run(c.input())).contains(suffix.trim());
+        }
+    }
+
+    static final class UnreadableMessage extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public String getMessage() {
+            throw new IllegalStateException("this message can't be read");
+        }
+    }
+
+    static class ErrorWithoutAMessage {
+        @Baseline
+        static PromptUnderTest before() {
+            return orders(10, 0.9);
+        }
+
+        @Candidate
+        static PromptUnderTest after() {
+            return PromptUnderTest.of("x", request -> {
+                throw new UnreadableMessage();
+            });
+        }
+
+        @Cases("cases/orders.jsonl")
+        void answers(Case c, PromptUnderTest reply) {
+            reply.run(c.input());
         }
     }
 
