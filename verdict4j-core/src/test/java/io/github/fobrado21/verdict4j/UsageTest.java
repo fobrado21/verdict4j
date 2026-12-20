@@ -147,7 +147,7 @@ class UsageTest {
         assertEquals(Optional.empty(), result.latencySeconds());
         assertEquals(Optional.empty(), result.costUsd());
         assertTrue(result.summary().contains(
-                "\nlatency    not measured: 4 of 80 runs made no call through PromptUnderTest.run"), result.summary());
+                "\nlatency    not measured: 4 of 80 runs made no call verdict4j could time"), result.summary());
         assertTrue(result.summary().contains("\ntokens     not measured: 4 of 80 runs came without token counts"),
                 result.summary());
         assertTrue(result.summary().contains("\ncost       not measured: 4 of 80 runs came without a cost"),

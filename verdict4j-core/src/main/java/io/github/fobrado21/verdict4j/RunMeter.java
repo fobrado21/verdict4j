@@ -1,20 +1,48 @@
 package io.github.fobrado21.verdict4j;
 
+import io.github.fobrado21.verdict4j.internal.Calls;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 
 /**
  * What the model calls of one run added up to. {@link RepeatedRuns} opens one on the run's thread,
- * and {@link PromptUnderTest#run} records each call into it. A call on another thread, or one that
- * doesn't go through a {@link PromptUnderTest}, isn't recorded: that keeps a judge's calls off the
- * version's bill, and leaves such a run "not measured" rather than free. It also knows the run's
- * place in the comparison, which is where a {@link ResponseCache} keeps its answers.
+ * and {@link PromptUnderTest#run} records each call into it, as do the framework adapters through
+ * {@link Calls}. A call on another thread, or one that goes through neither, isn't recorded: that
+ * keeps a judge's calls off the version's bill, and leaves such a run "not measured" rather than
+ * free. It also knows the run's place in the comparison, which is where a {@link ResponseCache}
+ * keeps its answers.
+ *
+ * <p>An adapter may record from a framework's own thread, so recording and reading take the lock,
+ * and once the run has closed, recording does nothing.
  */
-final class RunMeter {
+final class RunMeter implements Calls.Run {
 
     private static final ThreadLocal<RunMeter> CURRENT = new ThreadLocal<>();
+    /** Every run going on, on any thread: where a call no run is bound to could belong. */
+    private static final Set<RunMeter> OPEN = ConcurrentHashMap.newKeySet();
+
+    static {
+        Calls.register(new Calls.Access() {
+            @Override
+            public Calls.Run current() {
+                return CURRENT.get();
+            }
+
+            @Override
+            public void unattributed() {
+                OPEN.forEach(RunMeter::recordUnmeasured);
+            }
+
+            @Override
+            public long now() {
+                return RunMeter.now();
+            }
+        });
+    }
 
     /** Where time comes from; tests swap it for a clock they move themselves. */
     static volatile LongSupplier clock = System::nanoTime;
@@ -31,8 +59,10 @@ final class RunMeter {
     private long outputTokens;
     private double costUsd;
     private double newCostUsd;
+    private boolean timeKnown = true;
     private boolean tokensKnown = true;
     private boolean costKnown = true;
+    private boolean closed;
     private int judgeCalls;
     private double judgeCostUsd;
     private boolean judgeCostKnown = true;
@@ -61,6 +91,7 @@ final class RunMeter {
         RunMeter meter = new RunMeter(side, caseKey, run, cache);
         meter.previous = CURRENT.get();
         CURRENT.set(meter);
+        OPEN.add(meter);
         return meter;
     }
 
@@ -89,6 +120,10 @@ final class RunMeter {
     }
 
     void close() {
+        synchronized (this) {
+            closed = true;
+        }
+        OPEN.remove(this);
         if (previous == null) {
             CURRENT.remove();
         } else {
@@ -114,85 +149,151 @@ final class RunMeter {
      */
     static void record(ResponseCache.Recorded recorded, ModelResponse response, boolean fromCache, String notSaved) {
         RunMeter meter = CURRENT.get();
-        if (meter == null) {
+        if (meter != null) {
+            meter.add(recorded, response, fromCache, notSaved);
+        }
+    }
+
+    private synchronized void add(ResponseCache.Recorded recorded, ModelResponse response, boolean fromCache,
+            String notSaved) {
+        if (closed) {
             return;
         }
-        meter.calls++;
-        meter.cachedCalls += fromCache ? 1 : 0;
-        meter.nanos += recorded.nanos();
-        if (meter.session == null) {
-            meter.session = recorded.session();
-        } else if (!meter.session.equals(recorded.session())) {
-            meter.mixedSessions = true;
-        }
+        calls++;
+        cachedCalls += fromCache ? 1 : 0;
+        nanos += recorded.nanos();
+        session(recorded.session());
         if (fromCache && !recorded.session().equals(ResponseCache.session)) {
-            meter.earliestReplayedMillis = Math.min(meter.earliestReplayedMillis, recorded.recordedAtMillis());
+            earliestReplayedMillis = Math.min(earliestReplayedMillis, recorded.recordedAtMillis());
         }
         if (notSaved != null) {
-            meter.unsavedCalls++;
-            if (meter.unsavedReason == null) {
-                meter.unsavedReason = notSaved;
+            unsavedCalls++;
+            if (unsavedReason == null) {
+                unsavedReason = notSaved;
             }
         }
         // One call without a figure makes the run's figure unknown: a partial sum would look cheap.
         if (response.inputTokens().isPresent() && response.outputTokens().isPresent()) {
-            meter.inputTokens += response.inputTokens().getAsLong();
-            meter.outputTokens += response.outputTokens().getAsLong();
+            inputTokens += response.inputTokens().getAsLong();
+            outputTokens += response.outputTokens().getAsLong();
         } else {
-            meter.tokensKnown = false;
+            tokensKnown = false;
         }
         if (response.costUsd().isPresent()) {
-            meter.costUsd += response.costUsd().getAsDouble();
-            meter.newCostUsd += fromCache ? 0 : response.costUsd().getAsDouble();
+            costUsd += response.costUsd().getAsDouble();
+            newCostUsd += fromCache ? 0 : response.costUsd().getAsDouble();
         } else {
-            meter.costKnown = false;
+            costKnown = false;
+        }
+    }
+
+    // A call made now, through an adapter: never from a cache.
+    @Override
+    public synchronized void record(long nanos, Long inputTokens, Long outputTokens, Double costUsd) {
+        if (closed) {
+            return;
+        }
+        calls++;
+        this.nanos += nanos;
+        session(ResponseCache.session);
+        if (inputTokens != null && outputTokens != null) {
+            this.inputTokens += inputTokens;
+            this.outputTokens += outputTokens;
+        } else {
+            tokensKnown = false;
+        }
+        if (costUsd != null) {
+            this.costUsd += costUsd;
+            newCostUsd += costUsd;
+        } else {
+            costKnown = false;
+        }
+    }
+
+    @Override
+    public synchronized void recordUnmeasured() {
+        if (closed) {
+            return;
+        }
+        calls++;
+        timeKnown = false;
+        tokensKnown = false;
+        costKnown = false;
+    }
+
+    @Override
+    public void bind(Runnable task) {
+        RunMeter before = CURRENT.get();
+        CURRENT.set(this);
+        try {
+            task.run();
+        } finally {
+            if (before == null) {
+                CURRENT.remove();
+            } else {
+                CURRENT.set(before);
+            }
+        }
+    }
+
+    private void session(String session) {
+        if (this.session == null) {
+            this.session = session;
+        } else if (!this.session.equals(session)) {
+            mixedSessions = true;
         }
     }
 
     /** Records one of a {@link Judge}'s calls: the evaluation's cost, kept apart from the version's. */
     static void recordJudge(long nanos, ModelResponse response) {
         RunMeter meter = CURRENT.get();
-        if (meter == null) {
+        if (meter != null) {
+            meter.addJudge(response);
+        }
+    }
+
+    private synchronized void addJudge(ModelResponse response) {
+        if (closed) {
             return;
         }
-        meter.judgeCalls++;
+        judgeCalls++;
         if (response.costUsd().isPresent()) {
-            meter.judgeCostUsd += response.costUsd().getAsDouble();
+            judgeCostUsd += response.costUsd().getAsDouble();
         } else {
-            meter.judgeCostKnown = false;
+            judgeCostKnown = false;
         }
     }
 
     /** Records a {@link Judge}'s two scores for the same answer. */
-    void recordAgreement(int first, int second) {
+    synchronized void recordAgreement(int first, int second) {
         scoredTwice++;
         sameScoreTwice += first == second ? 1 : 0;
     }
 
-    RunUsage usage() {
-        return new RunUsage(calls, cachedCalls, nanos, inputTokens, outputTokens, costUsd, newCostUsd,
-                calls > 0 && tokensKnown, calls > 0 && costKnown,
+    synchronized RunUsage usage() {
+        return new RunUsage(calls, cachedCalls, nanos, calls > 0 && timeKnown, inputTokens, outputTokens, costUsd,
+                newCostUsd, calls > 0 && tokensKnown, calls > 0 && costKnown,
                 judgeCalls, judgeCostUsd, judgeCalls == 0 || judgeCostKnown, scoredTwice, sameScoreTwice,
                 session, mixedSessions, earliestReplayedMillis, unsavedCalls, unsavedReason);
     }
 
     /**
-     * One run's calls: how many and how many came from a cache, how long they took, their tokens and
-     * cost when known, and what the new ones cost now. Then the judge's calls, and what the cache
+     * One run's calls: how many and how many came from a cache, how long they took (when every call
+     * was timed), their tokens and cost when known, and what the new ones cost now. Then the judge's calls, and what the cache
      * did: the session the answers were asked in (null without a call), whether they came from
      * several, when the oldest one replayed from an earlier session was asked, and how many new
      * answers weren't saved, with the first reason.
      */
-    record RunUsage(int calls, int cachedCalls, long nanos, long inputTokens, long outputTokens, double costUsd,
-            double newCostUsd, boolean tokensKnown, boolean costKnown,
+    record RunUsage(int calls, int cachedCalls, long nanos, boolean timeKnown, long inputTokens, long outputTokens,
+            double costUsd, double newCostUsd, boolean tokensKnown, boolean costKnown,
             int judgeCalls, double judgeCostUsd, boolean judgeCostKnown, int scoredTwice, int sameScoreTwice,
             String session, boolean mixedSessions, long earliestReplayedMillis, int unsavedCalls, String unsavedReason) {
 
-        static final RunUsage NONE = new RunUsage(0, 0, 0, 0, 0, 0, 0, false, false, 0, 0, true, 0, 0,
+        static final RunUsage NONE = new RunUsage(0, 0, 0, false, 0, 0, 0, 0, false, false, 0, 0, true, 0, 0,
                 null, false, Long.MAX_VALUE, 0, null);
 
         boolean timed() {
-            return calls > 0;
+            return timeKnown;
         }
 
         /** Every call of the run came from a cache. */
