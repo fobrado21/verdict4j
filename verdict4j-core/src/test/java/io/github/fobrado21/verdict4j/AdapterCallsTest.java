@@ -1,6 +1,7 @@
 package io.github.fobrado21.verdict4j;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -8,6 +9,8 @@ import io.github.fobrado21.verdict4j.internal.Calls;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -128,6 +131,69 @@ class AdapterCallsTest {
                 (c, version) -> Calls.current().record(1_000_000L, 40L, 4L, null));
 
         assertEquals(40, result.inputTokens().orElseThrow().baseline(), 1e-9);
+    }
+
+    // A streamed answer: started on the run's thread, ended from the framework's, timed in between.
+    @Test
+    void aStartedCallEndsFromAnotherThreadWithItsTime() throws Exception {
+        AtomicLong now = new AtomicLong();
+        RunMeter.clock = now::get;
+        try {
+            RunMeter meter = RunMeter.open("baseline", "c-0", 1, null);
+            try {
+                Calls.Call call = Calls.current().start();
+                now.addAndGet(7_000_000L);
+                Thread callback = new Thread(() -> call.end(60L, 6L, 0.5));
+                callback.start();
+                callback.join();
+                call.end(1_000L, 100L, 1.0);
+                call.endUnmeasured();
+            } finally {
+                meter.close();
+            }
+
+            RunMeter.RunUsage usage = meter.usage();
+            assertEquals(1, usage.calls(), "only its first end counts");
+            assertEquals(7_000_000L, usage.nanos());
+            assertEquals(60, usage.inputTokens());
+            assertTrue(usage.timed() && usage.tokensKnown() && usage.costKnown());
+        } finally {
+            RunMeter.clock = System::nanoTime;
+        }
+    }
+
+    @Test
+    void aStartedCallThatEndsWithoutFiguresLeavesTheRunUnmeasured() {
+        RunMeter meter = RunMeter.open("baseline", "c-0", 1, null);
+        try {
+            Calls.current().record(1_000_000L, 10L, 1L, null);
+            Calls.current().start().endUnmeasured();
+        } finally {
+            meter.close();
+        }
+
+        RunMeter.RunUsage usage = meter.usage();
+        assertEquals(2, usage.calls());
+        assertFalse(usage.timed() || usage.tokensKnown() || usage.costKnown());
+    }
+
+    // A stream the run didn't wait for: its figures never came, so the run's are unknown rather than
+    // smaller. Here only the new version leaves one going.
+    @Test
+    void aCallStillGoingWhenItsRunEndsLeavesTheRunUnmeasured() {
+        List<Calls.Call> going = new CopyOnWriteArrayList<>();
+        ExperimentResult result = Experiment.of(CASES).withRuns(1).compare("old", "new", (c, version) -> {
+            Calls.current().record(1_000_000L, 40L, 4L, null);
+            if (version.equals("new") && c.id().equals("c-5")) {
+                going.add(Calls.current().start());
+            }
+        });
+
+        assertEquals(Optional.empty(), result.inputTokens());
+        assertTrue(result.summary().contains("\ntokens     not measured: 1 of 40 runs came without token counts"),
+                result.summary());
+        going.get(0).end(1L, 1L, null);
+        assertEquals(Optional.empty(), result.inputTokens(), "ending it later changes nothing");
     }
 
     // A callback that comes after its run ended can't change a result.

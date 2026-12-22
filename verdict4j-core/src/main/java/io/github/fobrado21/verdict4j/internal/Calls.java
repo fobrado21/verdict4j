@@ -40,6 +40,23 @@ public final class Calls {
          * framework makes the next one from its callback, count for this run.
          */
         void bind(Runnable task);
+
+        /**
+         * Starts timing a call whose figures come later, from any thread, as a streamed answer's do.
+         * A run that ends before the call does reads as not measured: its last call's figures never
+         * came, and leaving the call out would make the run look cheaper.
+         */
+        Call start();
+    }
+
+    /** A call started with {@link Run#start()}. Only its first end counts. */
+    public interface Call {
+
+        /** The call is done: its time runs from its start to now. Null means unknown, never 0. */
+        void end(Long inputTokens, Long outputTokens, Double costUsd);
+
+        /** The call ended without figures, such as with an error. */
+        void endUnmeasured();
     }
 
     /** What the core package does for this class. */
