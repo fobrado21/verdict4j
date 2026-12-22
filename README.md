@@ -144,7 +144,7 @@ class ChatbotPromptTest {
 
     @Baseline
     ChatClient current() {
-        return chatbot(PromptFile.read("prompts/system.st"));
+        return chatbot(PromptFile.read("prompts/system.st"));    // PromptFile: from 0.4.0, not yet released
     }
 
     @Candidate

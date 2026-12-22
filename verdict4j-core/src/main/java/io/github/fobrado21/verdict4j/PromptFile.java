@@ -51,7 +51,7 @@ public final class PromptFile {
         try (InputStream in = loader.getResourceAsStream(path)) {
             if (in == null) {
                 throw new IllegalArgumentException(
-                        "prompt " + path + " isn't on the classpath; put it under src/test/resources/" + path);
+                        "prompt " + path + " isn't on the classpath; put it under src/test/resources or src/main/resources");
             }
             return decode(in.readAllBytes(), path);
         } catch (IOException e) {
