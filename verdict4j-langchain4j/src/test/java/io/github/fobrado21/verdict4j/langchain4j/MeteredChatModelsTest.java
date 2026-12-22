@@ -203,7 +203,9 @@ class MeteredChatModelsTest {
                 (c, system) -> ask(streamingAssistant(model, system, true), c.input(), () -> {}));
 
         assertEquals(Optional.empty(), result.inputTokens());
-        assertEquals(Optional.empty(), result.latencySeconds());
+        // No run has figures, and the summary says why rather than nothing.
+        assertTrue(result.summary().contains("\ntokens     not measured: 40 of 40 runs came without token counts"),
+                result.summary());
     }
 
     // A model the app didn't build gets no listener: the wrapper measures it, and records each call

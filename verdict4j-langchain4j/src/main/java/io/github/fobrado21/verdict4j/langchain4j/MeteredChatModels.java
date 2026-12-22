@@ -20,7 +20,11 @@ import java.util.Objects;
  *         .build();
  * </pre>
  *
- * <p>With LangChain4j's Spring Boot starters, a listener bean is added to every model they build:
+ * <p>Only models with the listener are measured: a call to one without it isn't seen at all, and
+ * its run looks cheaper. Give it to every model the app's calls go through, such as a second model
+ * for a router or a summary.
+ *
+ * <p>LangChain4j's Spring Boot starters give a listener bean to the models they build:
  *
  * <pre>
  * &#64;Bean

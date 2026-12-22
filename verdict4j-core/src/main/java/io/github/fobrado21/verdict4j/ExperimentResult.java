@@ -315,19 +315,22 @@ public final class ExperimentResult {
 
     /**
      * Measures some runs reported and others didn't, each with the reason: {name, reason}. A measure
-     * no run reported isn't listed; a pipeline whose calls verdict4j doesn't see has nothing to say.
+     * no run reported isn't listed, since a pipeline whose calls verdict4j doesn't see has nothing to
+     * say, unless a run made a call verdict4j saw but couldn't measure: an adapter was there, and
+     * silence would hide why every figure is missing.
      */
     List<String[]> notMeasured() {
         List<String[]> missing = new ArrayList<>();
         int all = measures.runs;
-        if (measures.untimedRuns > 0 && measures.anyTimed()) {
+        boolean unseen = measures.runsWithUnseenCalls > 0;
+        if (measures.untimedRuns > 0 && (measures.anyTimed() || unseen)) {
             missing.add(new String[] {"latency",
                     measures.untimedRuns + " of " + all + " runs made no call verdict4j could time"});
         } else if (measures.sessionsDiffer && measures.slowerSideSeconds >= SLOWEST_LATENCY_NOT_SHOWN) {
             missing.add(new String[] {"latency", measures.replayedRuns + " of " + all
                     + " runs replayed answers from an earlier session, and times from different sessions can't be compared"});
         }
-        if (measures.runsWithoutTokens > 0 && measures.anyTokens()) {
+        if (measures.runsWithoutTokens > 0 && (measures.anyTokens() || unseen)) {
             missing.add(new String[] {"tokens", measures.runsWithoutTokens + " of " + all + " runs came without token counts"});
         }
         if (measures.runsWithoutCost > 0 && measures.anyCost()) {

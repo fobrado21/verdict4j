@@ -249,7 +249,7 @@ ChatModel model = OllamaChatModel.builder()
         .build();
 ```
 
-With LangChain4j's Spring Boot starters, make it a bean in the test, and they give it to every model they build:
+With LangChain4j's Spring Boot starters (OpenAI's and Ollama's were checked), make it a bean in the test, and they give it to the models they build:
 
 ```java
 @TestConfiguration
@@ -284,6 +284,7 @@ On another app, whose service keeps its model in a field of the provider's own c
 - With a price: `MeteredChatModels.listener(Price.usdPerMillionTokens(0.15, 0.60))`, in dollars per million tokens, as on the provider's pricing page. Without one there's no cost line.
 - Measured: every call the model tells its listeners about, which is every call through `chat(...)`, `chat(String)` and a tool loop's included, streamed or not. The token counts are the provider's own; a count it didn't send leaves the run's tokens unknown, never 0.
 - A call on a thread no run is bound to, a call that fails, and a stream still going when its run ends leave the run "not measured" rather than cheaper.
+- Only models with the listener are measured: a call to one without it isn't seen at all, and its run looks cheaper. Give it to every model the app's calls go through, such as a second model for a router or a summary. The starters' bean does that for the models they build.
 - The wrapper is a `StreamingChatModel`, not the provider's class. On a model without the listener it measures the calls itself (`of(model, price)` for a cost); with both, each call still counts once.
 - It runs on LangChain4j 1.0 to 1.25, with the app's own LangChain4j.
 

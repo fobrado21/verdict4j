@@ -348,6 +348,14 @@ final class RunMeter implements Calls.Run {
             return timeKnown;
         }
 
+        /**
+         * The run made a call whose figures verdict4j couldn't see, as an adapter reports one: its
+         * latency, tokens and cost are unknown, not absent.
+         */
+        boolean unseenCall() {
+            return calls > 0 && !timeKnown;
+        }
+
         /** Every call of the run came from a cache. */
         boolean fromCache() {
             return calls > 0 && cachedCalls == calls;

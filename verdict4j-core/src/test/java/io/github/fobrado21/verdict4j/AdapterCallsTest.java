@@ -105,6 +105,28 @@ class AdapterCallsTest {
                 result.summary());
     }
 
+    // No run could say what its calls cost, so no run reported a figure. A pipeline verdict4j can't
+    // see says nothing; here an adapter saw the calls, and silence would hide why every line is gone.
+    @Test
+    void whenNoRunCouldBeMeasuredTheSummarySaysWhy() {
+        ExperimentResult result = Experiment.of(CASES).withRuns(1).compare("old", "new",
+                (c, version) -> Calls.current().recordUnmeasured());
+
+        assertEquals(Optional.empty(), result.inputTokens());
+        assertTrue(result.summary().contains("\nlatency    not measured: 40 of 40 runs made no call verdict4j could time"),
+                result.summary());
+        assertTrue(result.summary().contains("\ntokens     not measured: 40 of 40 runs came without token counts"),
+                result.summary());
+    }
+
+    // A pipeline whose calls verdict4j doesn't see at all has nothing to say.
+    @Test
+    void whenNoRunMadeACallTheSummarySaysNothing() {
+        ExperimentResult result = Experiment.of(CASES).withRuns(1).compare("old", "new", (c, version) -> {});
+
+        assertFalse(result.summary().contains("not measured"), result.summary());
+    }
+
     // A metered call on a thread no run is bound to could belong to any run going on: rather than
     // leave it out, which would make the run look cheaper, the run reads as not measured.
     @Test
