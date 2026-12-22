@@ -42,7 +42,7 @@ class PromptUnderTestTest {
         IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
                 () -> PromptUnderTest.fromResource("prompts/missing.txt", request -> ModelResponse.of("x")));
 
-        assertEquals("prompt prompts/missing.txt isn't on the classpath; put it under src/test/resources/prompts/missing.txt",
+        assertEquals("prompt prompts/missing.txt isn't on the classpath; put it under src/test/resources or src/main/resources",
                 failure.getMessage());
     }
 

@@ -12,10 +12,11 @@ import java.lang.annotation.Target;
  *
  * <p>Without a {@link Baseline}, and with the JUnit configuration parameter
  * {@code verdict4j.baseline.ref} set to a git ref such as {@code origin/main}, this method is called
- * twice: once as it is, and once with every file it reads through
+ * twice: once as it is, and once with every file it reads through {@code PromptFile.read} or
  * {@code PromptUnderTest.fromResource} taken from that ref, which gives the baseline. If none of
  * those files changed since the ref, the test is skipped and makes no call. Read them inside this
- * method: a prompt read beforehand and kept in a field is the same text in both versions.
+ * method: a prompt read beforehand and kept in a field, or read only when the version is called,
+ * is the same text in both versions.
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
