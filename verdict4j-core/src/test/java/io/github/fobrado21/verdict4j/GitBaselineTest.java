@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -343,6 +344,47 @@ class GitBaselineTest {
         assertSame(Verdict.BETTER, result.comparison().verdict());
         assertEquals(0.0, result.comparison().baselineMean());
         assertEquals(1.0, result.comparison().candidateMean());
+    }
+
+    /** Stands in for a framework's own object, such as a Spring AI ChatClient or a LangChain4j AI service. */
+    private record Chatbot(String system) {}
+
+    // The app keeps its prompt in src/main/resources, where the framework reads it. The test reads
+    // it through PromptFile while the version is built, and gives the text to the framework's builder.
+    @Test
+    void aFrameworksOwnObjectIsBuiltWithItsPromptAtTheRef() throws Exception {
+        Path prompt = init().resolve("src/main/resources/prompts/system.st");
+        Files.createDirectories(prompt.getParent());
+        Files.writeString(prompt, "Look owners up yourself.\nAnswer briefly.\n");
+        commit("v1");
+        Files.writeString(prompt, "Answer briefly.\n");
+
+        GitBaseline.Versions<Chatbot> versions = onClasspath(repo.resolve("src/main/resources"),
+                () -> GitBaseline.of("HEAD", repo).versions(() -> new Chatbot(PromptFile.read("/prompts/system.st"))));
+
+        assertEquals(new Chatbot("Look owners up yourself.\nAnswer briefly.\n"), versions.baseline());
+        assertEquals(new Chatbot("Answer briefly.\n"), versions.candidate());
+        assertEquals(List.of("prompts/system.st"), versions.read());
+        assertEquals(List.of("prompts/system.st"), versions.changed());
+    }
+
+    // As LangChain4j's systemMessageProvider(id -> PromptFile.read(...)) would: read at every call,
+    // on the run's thread, long after the version was built, so both sides get today's text. Nothing
+    // is read while the version is built, which the JUnit extension refuses.
+    @Test
+    void aPromptReadOnlyWhenTheFrameworkCallsIsntReadWhileTheVersionIsBuilt() throws Exception {
+        write(init(), PROMPT, "v1\n");
+        commit("v1");
+        write(repo, PROMPT, "v2\n");
+
+        onClasspath(repo.resolve("src/test/resources"), () -> {
+            GitBaseline.Versions<Function<String, String>> versions = GitBaseline.of("HEAD", repo)
+                    .<Function<String, String>>versions(() -> input -> PromptFile.read(PROMPT) + input);
+
+            assertEquals(List.of(), versions.read());
+            assertEquals("v2\nhello", versions.baseline().apply("hello"));
+            return null;
+        });
     }
 
     private static <T> T onClasspath(Path root, Callable<T> body) throws Exception {

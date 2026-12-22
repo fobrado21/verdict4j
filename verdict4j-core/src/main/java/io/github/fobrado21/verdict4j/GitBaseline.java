@@ -29,11 +29,15 @@ import java.util.stream.Collectors;
  * contains the ref, as the merge commit CI checks out for a pull request does, that's the ref's tip.
  * A clone too shallow to find the merge base uses the tip, and {@link #toString} says so.
  *
- * <p>Only files read through {@link PromptUnderTest#fromResource} while the version is built come
- * from the ref: a prompt read earlier and kept in a field isn't, and the code, and anything read
- * another way, is the working tree's. A resource is traced back to its file in the resource
- * directories, {@code src/test/resources} then {@code src/main/resources} by default, and read at
- * the ref as git would check it out, line endings included.
+ * <p>Only files read through {@link PromptFile#read} or {@link PromptUnderTest#fromResource} while
+ * the version is built come from the ref: a prompt read earlier and kept in a field isn't, nor one
+ * read when the version is called, and the code, and anything read another way, is the working
+ * tree's. So a version that is a framework's own object, a Spring AI {@code ChatClient} say, is
+ * built with the text {@code PromptFile.read} gives, not with the file the framework would read.
+ *
+ * <p>A resource is traced back to its file in the resource directories, {@code src/test/resources}
+ * then {@code src/main/resources} by default, and read at the ref as git would check it out, line
+ * endings included.
  */
 public final class GitBaseline {
 
@@ -208,7 +212,7 @@ public final class GitBaseline {
         if (!text.ok()) {
             throw new IllegalStateException("git couldn't read " + file + " at " + ref + ": " + text.err());
         }
-        return PromptUnderTest.decode(text.out(), file + " at " + ref);
+        return PromptFile.decode(text.out(), file + " at " + ref);
     }
 
     /** "origin/main at 6f763d6", saying when that's the merge base rather than the tip, or the tip for lack of one. */

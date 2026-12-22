@@ -143,13 +143,13 @@ class ChatbotPromptTest {
     @Autowired PetclinicTools tools;
 
     @Baseline
-    ChatClient current() throws IOException {
-        return chatbot(read("/prompts/system.st"));
+    ChatClient current() {
+        return chatbot(PromptFile.read("prompts/system.st"));
     }
 
     @Candidate
-    ChatClient looksItUp() throws IOException {
-        return chatbot(read("/prompts/system.st") + "\nCall the tool that lists the owners, and answer only from it.");
+    ChatClient looksItUp() {
+        return chatbot(PromptFile.read("prompts/system.st") + "\nCall the tool that lists the owners, and answer only from it.");
     }
 
     @Cases(value = "cases/owners.jsonl", runs = 2)
@@ -168,16 +168,10 @@ class ChatbotPromptTest {
                 .defaultTools(tools)
                 .build();
     }
-
-    private static String read(String resource) throws IOException {
-        try (InputStream in = ChatbotPromptTest.class.getResourceAsStream(resource)) {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        }
-    }
 }
 ```
 
-- When the framework reads the prompt itself, from a file or an annotation, read it in the version method and give it to the builder, as above. With LangChain4j, declare the service interface again without its `@SystemMessage`, and pass the text to `AiServices.builder(...).systemMessageProvider(id -> prompt)`.
+- When the framework reads the prompt itself, from a file or an annotation, read it in the version method and give it to the builder, as above. `PromptFile.read` (from 0.4.0, not yet released) reads a UTF-8 file from the classpath, `src/main/resources` included; with it, a test can also [compare the file with a git branch](#compared-with-a-git-branch-from-030). With LangChain4j, declare the service interface again without its `@SystemMessage`, and pass the text to `AiServices.builder(...).systemMessageProvider(id -> prompt)`, with the text read before, not inside the lambda.
 - Give every run a conversation of its own. Chat memory would otherwise carry one run's answer into the next, and the runs wouldn't be independent.
 - A streamed answer is one run once it's whole, so wait for it:
 
@@ -193,7 +187,7 @@ class ChatbotPromptTest {
 
 - Version methods can use injected beans; with `concurrency` above 1, mind that runs leave the test's thread.
 - The framework may retry where verdict4j doesn't. Spring AI retries a failed call up to 10 times, with waits growing to 3 minutes: with the model server down, a comparison stopped only after 22 minutes. Give the runs [a limit](#a-call-that-never-returns-from-040-not-yet-released), or fewer retries in the framework's settings for tests.
-- Not yet: the response cache and the baseline from git count only calls through `PromptUnderTest`, so they don't reach a framework's own calls. Tokens, cost and latency do from 0.4.0, with [Spring AI](#tokens-cost-and-latency-with-spring-ai-from-040-not-yet-released) and [LangChain4j](#tokens-cost-and-latency-with-langchain4j-from-040-not-yet-released).
+- Not yet: the response cache keeps only answers to calls through `PromptUnderTest`, so it doesn't reach a framework's own calls. Tokens, cost and latency do from 0.4.0, with [Spring AI](#tokens-cost-and-latency-with-spring-ai-from-040-not-yet-released) and [LangChain4j](#tokens-cost-and-latency-with-langchain4j-from-040-not-yet-released).
 
 ### Tokens, cost and latency with Spring AI (from 0.4.0, not yet released)
 
@@ -417,7 +411,7 @@ void tone(Case c, PromptUnderTest reply, Score score) {
 
 ### Compared with a git branch (from 0.3.0)
 
-Leave out `@Baseline`, and a test compares its `@Candidate` with itself as it was on a git branch: the prompt files it reads through `PromptUnderTest.fromResource` are taken from that branch, and everything else stays as it is. The same check scores the old prompt and the new one, in one paired run.
+Leave out `@Baseline`, and a test compares its `@Candidate` with itself as it was on a git branch: the prompt files it reads through `PromptUnderTest.fromResource`, or `PromptFile.read` (from 0.4.0), are taken from that branch, and everything else stays as it is. The same check scores the old prompt and the new one, in one paired run.
 
 ```java
 class SupportReplyTest {
@@ -456,7 +450,17 @@ verdict4j: SupportReplyTest.repeatsTheOrderNumber, baseline from origin/main at 
 - In CI, the [GitHub actions below](#on-a-pull-request-from-030) find the base for you. By hand: a pull request's checkout is the merge commit GitHub made, one commit deep. With `fetch-depth: 2`, `-Dverdict4j.baseline.ref=HEAD^1` is the base branch as that merge commit has it. Fetching the branch by name (`git fetch --depth 1 origin main:refs/remotes/origin/main`; plain `git fetch origin main` doesn't make `origin/main` in such a clone) gets its latest commit, which may have moved on: a prompt edited there since would count as yours, reversed. A ref the clone hasn't got fails before any call, and says so.
 - Without `verdict4j.baseline.ref`, a test with no `@Baseline` is a configuration error that names both fixes.
 - Read the prompt inside the `@Candidate` method. One read beforehand and kept in a field would be the same text in both versions, so that's refused rather than run.
-- Only files read through `PromptUnderTest.fromResource` come from the branch. A change in code, such as a new model in Java, or a prompt your own pipeline loads (a Spring AI or LangChain4j template, say), needs `@Baseline` and `@Candidate`, as before.
+- With Spring AI or LangChain4j (from 0.4.0, not yet released), read the prompt file with `PromptFile.read` inside the `@Candidate` method and build the framework's object with the text, as in [the recipe above](#with-spring-ai-or-langchain4j):
+
+  ```java
+  @Candidate
+  ChatClient current() {
+      return chatbot(PromptFile.read("prompts/system.st"));    // the app's src/main/resources/prompts/system.st
+  }
+  ```
+
+  verdict4j can't tell whether the text is used. A candidate that reads the file and then returns the app's own `ChatClient` bean, which the framework built with today's prompt, compares that prompt with itself: build the object from the text.
+- Only files read through `PromptUnderTest.fromResource` or `PromptFile.read` come from the branch. A change in code, such as a new model in Java, or a prompt in an annotation or a Java string, needs `@Baseline` and `@Candidate`, as before.
 - Files are found in `src/test/resources`, then `src/main/resources`, relative to the current directory. Set `verdict4j.resource.dirs` if yours are elsewhere, and `verdict4j.baseline.dir` if tests don't run from the module's directory.
 - Without JUnit: `GitBaseline.of("origin/main").versions(() -> current())` gives both versions, and which files changed.
 
@@ -634,9 +638,9 @@ The Maven plugin is declared on its own, with the same version: see [One report 
 - **0.1.0, released:** case files, repeated runs (in parallel if you like), exact checks, the paired comparison and its verdict, the JUnit extension, a Markdown report, a fake model and an OpenAI provider.
 - **0.2.0, released:** tokens, latency and cost per answer, each with an interval; a response cache, in memory for one test run or on disk between runs, so the baseline isn't paid for twice; scores instead of pass or fail; a blind AI judge for qualities like tone, with a check of how consistent the judge is.
 - **0.3.0, released:** a prompt compared with itself on the pull request's base branch, skipped when it didn't change; a Maven plugin that gathers every test JVM's results into one report and can fail the build on the verdicts you choose; GitHub actions that post the verdicts on the pull request.
-- **0.4.0, not yet released:** tokens, cost and latency of a Spring AI or LangChain4j app's own model calls; a time limit per run; Gradle builds' output under `build/`, and both sides' failure reasons in the report.
+- **0.4.0, not yet released:** tokens, cost and latency of a Spring AI or LangChain4j app's own model calls; the prompt file such an app reads compared with the base branch; a time limit per run; Gradle builds' output under `build/`, and both sides' failure reasons in the report.
 - **Next, smarter runs:** how many more cases would settle a "can't tell yet"; stopping early once the answer is clear; a budget cap.
-- **Reach:** more providers, the response cache and the git baseline for framework apps, a Gradle plugin.
+- **Reach:** more providers, the response cache for framework apps, a Gradle plugin.
 - **History:** quality, cost and latency over time, on a static dashboard.
 
 ## Building

@@ -406,9 +406,9 @@ final class VerdictExtension implements ParameterResolver, InvocationInterceptor
         String name = testClass.getSimpleName() + "." + casesMethod.getName();
         if (versions.read().isEmpty()) {
             throw new ExtensionConfigurationException("@Candidate method " + candidateMethod.getName() + "() read no file "
-                    + "through PromptUnderTest.fromResource while it ran, so at " + git.ref() + " it's the same version and "
-                    + "there's nothing to compare. Read its prompt inside the method, not into a field beforehand, or add "
-                    + "a @Baseline");
+                    + "through PromptFile.read or PromptUnderTest.fromResource while it ran, so at " + git.ref()
+                    + " it's the same version and there's nothing to compare. Read its prompt inside the method, not into "
+                    + "a field beforehand or when the version is called, or add a @Baseline");
         }
         if (!versions.added().isEmpty()) {
             skip(name, String.join(", ", versions.added()) + (versions.added().size() == 1 ? " is" : " are")

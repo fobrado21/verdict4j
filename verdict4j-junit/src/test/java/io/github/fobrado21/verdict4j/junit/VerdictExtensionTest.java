@@ -12,6 +12,7 @@ import io.github.fobrado21.verdict4j.Case;
 import io.github.fobrado21.verdict4j.Model;
 import io.github.fobrado21.verdict4j.ModelResponse;
 import io.github.fobrado21.verdict4j.Price;
+import io.github.fobrado21.verdict4j.PromptFile;
 import io.github.fobrado21.verdict4j.PromptUnderTest;
 import io.github.fobrado21.verdict4j.RunFailedException;
 import io.github.fobrado21.verdict4j.Verdict;
@@ -29,6 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -916,8 +918,55 @@ class VerdictExtensionTest {
     }
 
     private static final String NO_FILE_READ = "@Candidate method current() read no file through "
-            + "PromptUnderTest.fromResource while it ran, so at HEAD it's the same version and there's nothing to compare. "
-            + "Read its prompt inside the method, not into a field beforehand, or add a @Baseline";
+            + "PromptFile.read or PromptUnderTest.fromResource while it ran, so at HEAD it's the same version and "
+            + "there's nothing to compare. Read its prompt inside the method, not into a field beforehand or when "
+            + "the version is called, or add a @Baseline";
+
+    // A framework's own object as the version, its prompt read through PromptFile while the
+    // candidate is built: compared with its prompt at the ref.
+    @Test
+    void aFrameworksOwnObjectIsComparedWithItsPromptAtTheRef(@TempDir Path repo, @TempDir Path dir) throws IOException {
+        String head = repoWithPrompt(repo, "Answer.\n", FROM_GIT_PROMPT);
+        FrameworkFromGit.CALLS.set(0);
+
+        EngineTestKit.engine("junit-jupiter")
+                .configurationParameter("verdict4j.report.file", "")
+                .configurationParameter("verdict4j.results.dir", dir.toString())
+                .configurationParameter("verdict4j.baseline.ref", "HEAD")
+                .configurationParameter("verdict4j.baseline.dir", repo.toString())
+                .selectors(selectClass(FrameworkFromGit.class)).execute().testEvents()
+                .assertStatistics(stats -> stats.started(1).succeeded(1));
+
+        Results.Entry entry = Results.read(dir).get(0);
+        assertEquals(Results.Outcome.COMPARED, entry.outcome());
+        assertEquals(Verdict.BETTER, entry.verdict());
+        assertEquals("HEAD at " + head, entry.baseline());
+        assertTrue(FrameworkFromGit.CALLS.get() > 0);
+    }
+
+    @Test
+    void aFrameworksOwnObjectWhosePromptDidntChangeIsSkipped(@TempDir Path repo) throws IOException {
+        repoWithPrompt(repo, FROM_GIT_PROMPT, FROM_GIT_PROMPT);
+        FrameworkFromGit.CALLS.set(0);
+
+        Events events = withRef("HEAD", repo, FrameworkFromGit.class);
+
+        events.assertStatistics(stats -> stats.started(1).aborted(1));
+        assertTrue(abortReason(events).startsWith("unchanged since HEAD at "), abortReason(events));
+        assertEquals(0, FrameworkFromGit.CALLS.get());
+    }
+
+    // Read each time the version is called, as LangChain4j's systemMessageProvider(id -> ...) would:
+    // that's on the run's thread, with today's text for both sides.
+    @Test
+    void aPromptReadWhenTheVersionIsCalledIsAMistake(@TempDir Path repo) throws IOException {
+        repoWithPrompt(repo, "Answer.\n", FROM_GIT_PROMPT);
+
+        Events events = withRef("HEAD", repo, PromptReadOnEveryCall.class);
+
+        events.assertStatistics(stats -> stats.started(1).failed(1));
+        assertEquals(NO_FILE_READ, failure(events).getMessage());
+    }
 
     // An explicit @Baseline says what to compare, so the ref isn't used, or even looked up.
     @Test
@@ -1036,6 +1085,40 @@ class VerdictExtensionTest {
         @Cases("cases/orders.jsonl")
         void repeatsTheOrderNumber(Case c, PromptUnderTest reply) {
             check(reply.run(c.input())).contains(c.expected("orderNumber"));
+        }
+    }
+
+    // A function stands in for a framework's own object, such as a ChatClient built with the prompt.
+    static class FrameworkFromGit {
+        static final AtomicInteger CALLS = new AtomicInteger();
+
+        @Candidate
+        static Function<String, String> current() {
+            return chatbot(PromptFile.read("prompts/from-git.txt"));
+        }
+
+        static Function<String, String> chatbot(String system) {
+            return input -> {
+                CALLS.incrementAndGet();
+                return system.contains("repeat") ? "Order " + input.replaceAll("\\D", "") + " ships today." : "It ships today.";
+            };
+        }
+
+        @Cases("cases/orders.jsonl")
+        void repeatsTheOrderNumber(Case c, Function<String, String> chatbot) {
+            check(chatbot.apply(c.input())).contains(c.expected("orderNumber"));
+        }
+    }
+
+    static class PromptReadOnEveryCall {
+        @Candidate
+        static Function<String, String> current() {
+            return input -> FrameworkFromGit.chatbot(PromptFile.read("prompts/from-git.txt")).apply(input);
+        }
+
+        @Cases("cases/orders.jsonl")
+        void repeatsTheOrderNumber(Case c, Function<String, String> chatbot) {
+            check(chatbot.apply(c.input())).contains(c.expected("orderNumber"));
         }
     }
 
