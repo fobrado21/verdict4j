@@ -63,6 +63,8 @@ final class RunMeter implements Calls.Run {
     private boolean tokensKnown = true;
     private boolean costKnown = true;
     private boolean closed;
+    /** Calls an adapter started and hasn't ended: a stream still coming. */
+    private int inFlight;
     private int judgeCalls;
     private double judgeCostUsd;
     private boolean judgeCostKnown = true;
@@ -121,6 +123,13 @@ final class RunMeter implements Calls.Run {
 
     void close() {
         synchronized (this) {
+            if (inFlight > 0) {
+                // Their figures never came: the run's are unknown, not a partial sum.
+                calls += inFlight;
+                timeKnown = false;
+                tokensKnown = false;
+                costKnown = false;
+            }
             closed = true;
         }
         OPEN.remove(this);
@@ -236,6 +245,49 @@ final class RunMeter implements Calls.Run {
         }
     }
 
+    @Override
+    public Calls.Call start() {
+        long start = now();
+        synchronized (this) {
+            if (!closed) {
+                inFlight++;
+            }
+        }
+        return new Calls.Call() {
+            private boolean ended;
+
+            @Override
+            public void end(Long inputTokens, Long outputTokens, Double costUsd) {
+                long nanos = now() - start;
+                synchronized (RunMeter.this) {
+                    if (firstEndWhileOpen()) {
+                        record(nanos, inputTokens, outputTokens, costUsd);
+                    }
+                }
+            }
+
+            @Override
+            public void endUnmeasured() {
+                synchronized (RunMeter.this) {
+                    if (firstEndWhileOpen()) {
+                        recordUnmeasured();
+                    }
+                }
+            }
+
+            // Whether this is the call's first end, while the run is still open. Under the run's lock.
+            private boolean firstEndWhileOpen() {
+                if (ended || closed) {
+                    ended = true;
+                    return false;
+                }
+                ended = true;
+                inFlight--;
+                return true;
+            }
+        };
+    }
+
     private void session(String session) {
         if (this.session == null) {
             this.session = session;
@@ -294,6 +346,14 @@ final class RunMeter implements Calls.Run {
 
         boolean timed() {
             return timeKnown;
+        }
+
+        /**
+         * The run made a call whose figures verdict4j couldn't see, as an adapter reports one: its
+         * latency, tokens and cost are unknown, not absent.
+         */
+        boolean unseenCall() {
+            return calls > 0 && !timeKnown;
         }
 
         /** Every call of the run came from a cache. */

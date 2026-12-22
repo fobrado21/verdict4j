@@ -47,6 +47,7 @@
     <module>verdict4j-junit</module>
     <module>verdict4j-openai</module>
     <module>verdict4j-spring-ai</module>
+    <module>verdict4j-langchain4j</module>
     <module>verdict4j-maven-plugin</module>
   </modules>
 

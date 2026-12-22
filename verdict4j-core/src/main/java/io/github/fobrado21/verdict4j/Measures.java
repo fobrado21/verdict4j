@@ -18,6 +18,8 @@ final class Measures {
     final int runs;
     final int untimedRuns;
     final int runsWithoutTokens;
+    /** Runs that made a call verdict4j couldn't see the figures of: they were measured, and came out unknown. */
+    final int runsWithUnseenCalls;
     final int runsWithoutCost;
     final int cachedAnswers;
     final int newAnswers;
@@ -48,6 +50,7 @@ final class Measures {
         runs = count(baseline, usage -> true) + count(candidate, usage -> true);
         untimedRuns = count(baseline, usage -> !usage.timed()) + count(candidate, usage -> !usage.timed());
         runsWithoutTokens = count(baseline, usage -> !usage.tokensKnown()) + count(candidate, usage -> !usage.tokensKnown());
+        runsWithUnseenCalls = count(baseline, RunUsage::unseenCall) + count(candidate, RunUsage::unseenCall);
         runsWithoutCost = count(baseline, usage -> !usage.costKnown()) + count(candidate, usage -> !usage.costKnown());
         cachedAnswers = count(baseline, RunUsage::fromCache) + count(candidate, RunUsage::fromCache);
         newAnswers = count(baseline, usage -> usage.timed() && !usage.fromCache())

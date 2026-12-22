@@ -193,7 +193,7 @@ class ChatbotPromptTest {
 
 - Version methods can use injected beans; with `concurrency` above 1, mind that runs leave the test's thread.
 - The framework may retry where verdict4j doesn't. Spring AI retries a failed call up to 10 times, with waits growing to 3 minutes: with the model server down, a comparison stopped only after 22 minutes. Give the runs [a limit](#a-call-that-never-returns-from-040-not-yet-released), or fewer retries in the framework's settings for tests.
-- Not yet: the response cache and the baseline from git count only calls through `PromptUnderTest`, so they don't reach a framework's own calls; nor do tokens, cost and latency with LangChain4j. Spring AI's are measured from 0.4.0 (next section).
+- Not yet: the response cache and the baseline from git count only calls through `PromptUnderTest`, so they don't reach a framework's own calls. Tokens, cost and latency do from 0.4.0, with [Spring AI](#tokens-cost-and-latency-with-spring-ai-from-040-not-yet-released) and [LangChain4j](#tokens-cost-and-latency-with-langchain4j-from-040-not-yet-released).
 
 ### Tokens, cost and latency with Spring AI (from 0.4.0, not yet released)
 
@@ -229,6 +229,64 @@ Ollama's own counts for the same 240 calls averaged 45.6 and 91.6 tokens in, 3.2
 - Measured: every `call(Prompt)`, which is how a `ChatClient` calls its model, tool calls included. A stream, or a call through another entry point such as `call(String)`, can't be measured yet: the run it's in reads as "not measured" rather than cheaper than it was. So does a call made on a thread no run is bound to.
 - Spring AI reports a count the provider didn't send as 0. A call always reads at least one token, so 0 tokens in reads as unknown, never free.
 - It runs on Spring AI 1.0 to 2.1, with the app's own Spring AI.
+
+### Tokens, cost and latency with LangChain4j (from 0.4.0, not yet released)
+
+Add `verdict4j-langchain4j`, and give its listener to the model, as LangChain4j's own observability is given. The model keeps its class:
+
+```xml
+<dependency>
+  <groupId>io.github.fobrado21</groupId>
+  <artifactId>verdict4j-langchain4j</artifactId>
+  <scope>test</scope>
+</dependency>
+```
+
+```java
+ChatModel model = OllamaChatModel.builder()
+        ...
+        .listeners(List.of(MeteredChatModels.listener()))
+        .build();
+```
+
+With LangChain4j's Spring Boot starters (OpenAI's and Ollama's were checked), make it a bean in the test, and they give it to the models they build:
+
+```java
+@TestConfiguration
+static class Metering {
+    @Bean
+    ChatModelListener verdict4j() {
+        return MeteredChatModels.listener();
+    }
+}
+```
+
+A streaming model with tools needs one more step: wrap the model you give `AiServices`. The tool loop makes its next call from the model's callback thread, and the wrapper ties that call to its run:
+
+```java
+AiServices.builder(Assistant.class)
+        .streamingChatModel(MeteredChatModels.of(streamingChatModel))
+        ...
+```
+
+A field trial on Spring's pet clinic chatbot for LangChain4j, on a local model through Ollama: streamed answers, tools and retrieval, two runs at a time, the listener given by the Spring Boot starter, and the wrapper:
+
+```
+latency    27.23 s -> 26.29 s per answer, -3%, 95% interval -16% to +8%
+tokens in  3491 -> 3522 per answer, +0.9%, 95% interval -3.3% to +5.1%
+tokens out 37 -> 35 per answer, -4%, 95% interval -21% to +11%
+```
+
+Ollama's own counts for the same 234 calls came to 3490.8 and 3521.7 tokens in per answer, 37.05 and 35.45 out. Each answer took two calls or more: the app's own query router, then the reply, after a round trip for a tool whenever the model asked for one.
+
+On another app, whose service keeps its model in a field of the provider's own class and calls `chat(String)`, the listener on the model's builder was all it took. Its "step by step" prompt against its "focused" one: quality can't tell (94.2% → 95.8%), but 118 -> 374 tokens out per answer (+218%) and 3.68 s -> 11.89 s (+223%). Ollama's counts for its 240 calls: 127.05 and 132.05 tokens in, 117.65 and 374.2 out.
+
+- With a price: `MeteredChatModels.listener(Price.usdPerMillionTokens(0.15, 0.60))`, in dollars per million tokens, as on the provider's pricing page. Without one there's no cost line.
+- Measured: every call the model tells its listeners about, which is every call through `chat(...)`, `chat(String)` and a tool loop's included, streamed or not. The token counts are the provider's own; a count it didn't send leaves the run's tokens unknown, never 0.
+- A call on a thread no run is bound to, a call that fails, and a stream still going when its run ends leave the run "not measured" rather than cheaper.
+- Only models with the listener are measured: a call to one without it isn't seen at all, and its run looks cheaper. Give it to every model the app's calls go through, such as a second model for a router or a summary. The starters' bean does that for the models they build.
+- The wrapper is a `StreamingChatModel`, not the provider's class. On a model without the listener it measures the calls itself (`of(model, price)` for a cost); with both, each call still counts once.
+- It runs on LangChain4j 1.0 to 1.25, with the app's own LangChain4j.
 
 ### A call that never returns (from 0.4.0, not yet released)
 
@@ -576,8 +634,9 @@ The Maven plugin is declared on its own, with the same version: see [One report 
 - **0.1.0, released:** case files, repeated runs (in parallel if you like), exact checks, the paired comparison and its verdict, the JUnit extension, a Markdown report, a fake model and an OpenAI provider.
 - **0.2.0, released:** tokens, latency and cost per answer, each with an interval; a response cache, in memory for one test run or on disk between runs, so the baseline isn't paid for twice; scores instead of pass or fail; a blind AI judge for qualities like tone, with a check of how consistent the judge is.
 - **0.3.0, released:** a prompt compared with itself on the pull request's base branch, skipped when it didn't change; a Maven plugin that gathers every test JVM's results into one report and can fail the build on the verdicts you choose; GitHub actions that post the verdicts on the pull request.
+- **0.4.0, not yet released:** tokens, cost and latency of a Spring AI or LangChain4j app's own model calls; a time limit per run; Gradle builds' output under `build/`, and both sides' failure reasons in the report.
 - **Next, smarter runs:** how many more cases would settle a "can't tell yet"; stopping early once the answer is clear; a budget cap.
-- **Reach:** more providers, Spring AI and LangChain4j adapters, a Gradle plugin.
+- **Reach:** more providers, the response cache and the git baseline for framework apps, a Gradle plugin.
 - **History:** quality, cost and latency over time, on a static dashboard.
 
 ## Building
